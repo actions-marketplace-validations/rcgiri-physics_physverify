@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **More exact identities for iterated Ito integrals** (#222; identities suggested by RadostW). `check_ito_integrals` checks the sum of I_(a,b,c) over its six orderings for mixed indices: a sign error in one term of a mixed I_abc keeps E[I^2] and is caught only here. A generator may also return time integrals (I_(0,j), I_(j,0), I_(j,j,0), I_(j,0,j), I_(0,j,j), and the 4- to 7-fold I_(j,...,j)), checked against Kloeden and Platen, ch. 5, eqs. 2.21-2.22 and their moments. The isometry is no longer tested for I_ii and I_iii: the pathwise identities already fix them, and the test false-alarmed on exact samples (2 % at 1000 samples).
+- **A wrong sign in a 4- to 7-fold Ito integral is caught** (#222; test suggested by RadostW). A residual larger than the integral itself now fails `check_ito_integrals` whatever its trend. Before, the sampling noise of these heavy-tailed integrals could look like a falling truncation error. The new test steps every integral from its definition with Euler-Maruyama, then changes the sign of one of the 30 integrals at a time: all must pass unchanged and each change must fail.
+
 ## 0.12.0 (2026-12-20)
 
 Index-1 DAE order conditions for Rosenbrock methods, the SSP coefficient and IMEX pairs with different nodes, `check_time_grid`, `check_reproduction_number`, and checks for claims printed in papers. From testing published method papers (IMEX, Rosenbrock) and from contributors.
