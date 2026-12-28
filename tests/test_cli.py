@@ -1,7 +1,9 @@
 """The command line, the JSON and HTML reports, and the pytest plugin."""
 
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,6 +12,16 @@ import pytest
 from physverify.cli import main
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_references_lists_exact_stochastic_laws_under_cp437():
+    result = subprocess.run(
+        [sys.executable, "-m", "physverify", "references"],
+        env={**os.environ, "PYTHONIOENCODING": "cp437"},
+        capture_output=True, encoding="cp437", check=True,
+    )
+    names = {line.split()[0] for line in result.stdout.splitlines() if line}
+    assert {"ornstein_uhlenbeck_law", "periodic_heat_mode_law"} <= names
 
 
 @pytest.fixture
@@ -54,6 +66,20 @@ def test_run_exits_2_on_a_spec_without_checks(tmp_path, capsys):
     spec.write_text("x = 1\n")
     assert main(["run", str(spec)]) == 2
     assert "does not define checks()" in capsys.readouterr().err
+
+
+def test_json_on_stdout_is_not_mixed_with_what_the_code_prints(example_dir, capsys):
+    # a solver that prints while it runs corrupted `run --json -` (Codex review 2026-11-30)
+    solver = example_dir / "damped_oscillator.py"
+    solver.write_text(solver.read_text().replace("def integrate(source, y0, t_end, n_steps, trajectory=False):",
+                                                 "def integrate(source, y0, t_end, n_steps, trajectory=False):\n"
+                                                 "    print('solver says hello')", 1))
+    spec = example_dir / "verify_damped_oscillator.py"
+    spec.write_text("print('spec loading')\n" + spec.read_text())
+    assert main(["run", str(spec), "--json", "-"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["summary"]["not_ok"] == 0
+    assert "solver says hello" in captured.err and "spec loading" in captured.err
 
 
 def test_json_has_no_nan(example_dir, capsys):

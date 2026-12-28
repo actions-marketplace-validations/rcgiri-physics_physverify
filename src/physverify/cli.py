@@ -9,17 +9,23 @@
                            (judge one suspected defect; runs the code; exit 0 rejected, 1 confirmed,
                            2 not decidable; see docs/confirm.md)
     physverify confirm init CLAIM.py --text "..." --file F --line N
+    physverify mutate SPEC.py [SPEC.py ...] --target FILE [--function NAME] [--timeout S] [--limit N] [--json FILE|-]
+                           (change FILE one small step at a time and report which changes the specs catch;
+                           runs the code; see docs/mutate.md)
     physverify hook        (Claude Code PostToolUse hook; see docs/agent.md)
-    physverify mcp         (MCP server on stdio; see docs/agent.md)
 
 `run` exits 0 when no check fails (PASS, EXACT or SKIP), 1 when any does not,
 and 2 when a spec cannot be loaded. A spec is a Python file defining
-`checks()`; see examples/verify_damped_oscillator.py.
+`checks()`; see examples/verify_damped_oscillator.py. A pyproject.toml with
+[[tool.physverify.ode]] tables is also a spec (docs/declarative.md).
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
+import contextlib
+import os
 import sys
 from pathlib import Path
 
@@ -46,8 +52,59 @@ def expand_specs(patterns) -> list[str]:
     return specs
 
 
+class _JsonStdout:
+    """With --json -, stdout must hold exactly one JSON document.
+
+    In a real process, file descriptor 1 is pointed at stderr from here until the process exits, and the JSON is
+    written to a saved copy of the original stdout. So nothing else reaches stdout: not print, not native libraries
+    or child processes writing to descriptor 1, not text left in sys.__stdout__'s buffer, not atexit handlers (each
+    of these broke the JSON at some point). When the caller has replaced sys.stdout (pytest's capsys, an embedding
+    program), that object is their stdout, and the JSON is printed to it."""
+
+    def __init__(self, active: bool):
+        self.fd = None
+        self.active = active
+        if not active or sys.__stdout__ is None or sys.stdout is not sys.__stdout__:
+            return
+        try:
+            sys.__stdout__.flush()
+            saved = os.dup(1)
+            os.dup2(2, 1)
+        except (OSError, ValueError, AttributeError):  # no usable descriptor 1 (pythonw)
+            return
+        self.fd = saved
+        atexit.register(self._restore)
+
+    def quiet(self):
+        """Python's print goes to stderr while user code runs (also when sys.stdout was replaced)."""
+        return contextlib.redirect_stdout(sys.stderr) if self.active else contextlib.nullcontext()
+
+    def write(self, text: str) -> None:
+        if self.fd is None:
+            print(text)
+            return
+        data = (text + "\n").encode("utf-8")
+        while data:
+            data = data[os.write(self.fd, data):]
+
+    def _restore(self) -> None:
+        """At exit, after the program's own atexit handlers: flush what is left (to stderr), then give the
+        process its stdout back."""
+        try:
+            sys.__stdout__.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            os.dup2(self.fd, 1)
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
 def _cmd_run(args) -> int:
+    from .checks import SKIP
     from .report import (
+        NO_CHECKS,
         NOTE,
         load_spec,
         run_checks,
@@ -62,23 +119,26 @@ def _cmd_run(args) -> int:
     except FileNotFoundError as exc:
         print(f"physverify: {exc}", file=sys.stderr)
         return 2
+    from .specscan import reference_notes
+
     outcomes = []
+    out = _JsonStdout(args.json == "-")  # with --json -, stdout carries only the JSON
     for spec in args.specs:
-        try:
-            checks = load_spec(spec)
-        except Exception as exc:
-            print(f"physverify: cannot load {spec}: {type(exc).__name__}: {exc}", file=sys.stderr)
-            return 2
-        if not checks:
-            print(f"physverify: {spec}: checks() returned no checks, so nothing was tested", file=sys.stderr)
-            return 2
-        outcomes += run_checks(checks, args.budget)
-        from .specscan import reference_notes
+        with out.quiet():
+            try:
+                checks = load_spec(spec)
+            except Exception as exc:
+                print(f"physverify: cannot load {spec}: {type(exc).__name__}: {exc}", file=sys.stderr)
+                return 2
+            if not checks:
+                print(f"physverify: {spec}: {NO_CHECKS}", file=sys.stderr)
+                return 2
+            outcomes += run_checks(checks, args.budget)
         for note in reference_notes(spec):
             print(f"physverify: note: {note}", file=sys.stderr)
     source = ", ".join(str(Path(s)) for s in args.specs)
     if args.json == "-":
-        print(to_json(outcomes, source))
+        out.write(to_json(outcomes, source))
     else:
         if not args.quiet:
             print(to_text(outcomes))
@@ -90,7 +150,15 @@ def _cmd_run(args) -> int:
     if args.markdown:
         with open(args.markdown, "a", encoding="utf-8") as f:  # append: $GITHUB_STEP_SUMMARY may hold other steps' output
             f.write(to_markdown(outcomes, source))
-    return 1 if any(o.result.failed for o in outcomes) else 0
+    if any(o.result.failed for o in outcomes):
+        return 1
+    skipped = sum(o.result.status == SKIP for o in outcomes)
+    if skipped == len(outcomes):
+        print(f"physverify: all {skipped} check(s) were skipped, so nothing was verified", file=sys.stderr)
+    if skipped and args.strict:
+        print(f"physverify: --strict: {skipped} check(s) skipped; a skipped check counts as a failure", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _cmd_init(args) -> int:
@@ -119,12 +187,6 @@ def _cmd_hook(args) -> int:
     return hook_main()
 
 
-def _cmd_mcp(args) -> int:
-    from .agent import mcp_main
-
-    return mcp_main()
-
-
 def _cmd_smoke(args) -> int:
     from .smoke import OK, smoke
 
@@ -140,14 +202,17 @@ def _cmd_smoke(args) -> int:
 def _cmd_scan(args) -> int:
     import json
 
-    from .probes import DEFAULT_PROBES, PROBES, probe
+    from .probes import PROBES, REMOVED_PROBES, probe
     from .scan import STAGES, WARN, python_files, scan, to_dict
 
     known = STAGES + PROBES if args.run else STAGES
-    stages = args.only.split(",") if args.only else (STAGES + DEFAULT_PROBES if args.run else STAGES)
+    stages = args.only.split(",") if args.only else (STAGES + PROBES if args.run else STAGES)
     unknown = set(stages) - set(known)
     if unknown:
         extra = "; the probes need --run" if unknown <= set(PROBES) else ""
+        removed = sorted(unknown & set(REMOVED_PROBES))
+        if removed:
+            extra += f"; {', '.join(removed)} {'were' if len(removed) > 1 else 'was'} removed in 0.11.0 (issue #132)"
         print(f"physverify: unknown stage {', '.join(sorted(unknown))}; choose from {', '.join(known)}{extra}", file=sys.stderr)
         return 2
     if not Path(args.path).exists():
@@ -156,13 +221,44 @@ def _cmd_scan(args) -> int:
     findings, unparsed = scan(args.path, stages=[s for s in stages if s in STAGES])
     count = len(python_files(args.path))
     probes = [s for s in stages if s in PROBES]
+    out = _JsonStdout(args.json == "-" and bool(probes))  # the probes run the code under test
     if probes:
         print("physverify: --run calls the code; use it only on code you trust or inside the sandbox", file=sys.stderr)
-        findings += probe(args.path, probes=probes, timeout=args.timeout)
+        with out.quiet():
+            findings += probe(args.path, probes=probes, timeout=args.timeout)
+    from .suppress import apply_baseline, apply_ignores, only_changed, write_baseline
+
+    problems: list[str] = []
+    findings, hidden = apply_ignores(findings, args.path, problems)
+    for problem in problems:  # a malformed directive hides nothing; say so rather than drop it silently
+        print(f"physverify: note: {problem}", file=sys.stderr)
+    unchanged = 0
+    if args.changed_since:
+        try:
+            findings, unchanged = only_changed(findings, args.path, args.changed_since)
+        except (OSError, RuntimeError) as exc:
+            print(f"physverify: cannot list the files changed since {args.changed_since}: {exc}", file=sys.stderr)
+            return 2
+    if args.write_baseline:
+        n = write_baseline(findings, args.path, args.write_baseline)
+        print(f"physverify: wrote {n} findings to the baseline {args.write_baseline}; later scans with"
+              f" --baseline {args.write_baseline} report only new ones", file=sys.stderr)
+        return 0
+    known = 0
+    if args.baseline:
+        try:
+            findings, known = apply_baseline(findings, args.path, args.baseline)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"physverify: cannot read the baseline {args.baseline}: {exc}", file=sys.stderr)
+            return 2
+    if args.sarif:
+        from .sarif import write_sarif
+
+        write_sarif(findings, args.path, args.sarif)
     if args.json:
         text = json.dumps({**to_dict(findings, unparsed), "files_scanned": count}, indent=1)
         if args.json == "-":
-            print(text)
+            out.write(text)
         else:
             Path(args.json).write_text(text, encoding="utf-8")
     if args.json != "-":
@@ -178,8 +274,11 @@ def _cmd_scan(args) -> int:
         if not count:
             print(f"physverify: no Python files found in {args.path}; nothing was scanned")
             return 0
+        left_out = "".join([f", {hidden} hidden by # pv: ignore" if hidden else "",
+                            f", {known} in the baseline not shown" if args.baseline else "",
+                            f", {unchanged} in files unchanged since {args.changed_since} not shown" if args.changed_since else ""])
         print(f"{count} files scanned: {warn} warnings, {len(findings) - warn - skip} notes{ran}, {broken} files not parsed"
-              f" ({how}; a clean scan means only that these patterns were not found)")
+              f"{left_out} ({how}; a clean scan means only that these patterns were not found)")
     return 1 if any(f.level == WARN for f in findings) else 0
 
 
@@ -233,6 +332,33 @@ def _cmd_confirm(args) -> int:
     return EXIT_CODES[record["verdict"]]
 
 
+def _cmd_mutate(args) -> int:
+    from .mutate import format_report, run_mutants, to_json
+
+    try:
+        specs = expand_specs(args.specs)
+    except FileNotFoundError as exc:
+        print(f"physverify: {exc}", file=sys.stderr)
+        return 2
+    if not Path(args.target).is_file():
+        print(f"physverify: {args.target} is not a file", file=sys.stderr)
+        return 2
+    try:
+        _, found = run_mutants(specs, args.target, args.timeout, args.limit,
+                               progress=lambda m: print(f"  {m.line}:{m.col} {m.status}", file=sys.stderr),
+                               functions=tuple(args.function or ()))
+    except (RuntimeError, SyntaxError, UnicodeDecodeError) as exc:
+        print(f"physverify mutate: {exc}", file=sys.stderr)
+        return 2
+    if args.json == "-":
+        print(to_json(args.target, found))
+    else:
+        print(format_report(args.target, found))
+        if args.json:
+            Path(args.json).write_text(to_json(args.target, found), encoding="utf-8")
+    return 0 if all(m.status in ("caught", "timeout") for m in found) else 1
+
+
 def _cmd_references(args) -> int:
     from . import references
 
@@ -249,11 +375,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="run the checks defined in one or more spec files")
-    run.add_argument("specs", nargs="+", help="Python files that define checks(); glob patterns such as '**/verify_*.py' are expanded")
+    run.add_argument("specs", nargs="+", help="Python files that define checks(), or a pyproject.toml with [[tool.physverify.ode]] tables; glob patterns such as '**/verify_*.py' are expanded")
     run.add_argument("--json", metavar="FILE", help="write results as JSON to FILE, or to stdout with -")
     run.add_argument("--html", metavar="FILE", help="write a self-contained HTML report")
     run.add_argument("--markdown", metavar="FILE", help="append a Markdown table to FILE (for $GITHUB_STEP_SUMMARY)")
     run.add_argument("--quiet", action="store_true", help="no text output")
+    run.add_argument("--strict", action="store_true",
+                     help="exit 1 when any check is skipped (for a CI gate where every check must run)")
     run.add_argument("--budget", type=float, metavar="SECONDS",
                      help="time budget per check: order studies stop adding resolutions when the next would overrun it,"
                           " and a check still running at twice the budget is reported INCONCLUSIVE")
@@ -285,9 +413,12 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--only", metavar="STAGES", help="comma-separated stages: constants,tables,grid,pairs,names,api,literals,units (default all)")
     sc.add_argument("--json", metavar="FILE", help="write findings as JSON to FILE, or to stdout with -")
     sc.add_argument("--run", action="store_true",
-                    help="also run the probes smoke and branches, which CALL the code (trusted code or the sandbox only); "
-                         "the experimental probes edges,deadargs,roundtrip,siblings,known,monotone with --only")
+                    help="also run the probes smoke and branches, which CALL the code (trusted code or the sandbox only)")
     sc.add_argument("--timeout", type=float, default=60.0, help="with --run: seconds per script or file of functions (default 60)")
+    sc.add_argument("--baseline", metavar="FILE", help="leave out the findings listed in FILE (see --write-baseline); report only new ones")
+    sc.add_argument("--write-baseline", metavar="FILE", help="write the current findings to FILE as a baseline and exit 0")
+    sc.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF 2.1.0 to FILE, for GitHub code scanning")
+    sc.add_argument("--changed-since", metavar="REF", help="report only findings in Python files changed since the git revision REF (the whole project is still read)")
     sc.set_defaults(func=_cmd_scan)
 
     cf = sub.add_parser("confirm", help="judge one suspected defect against a reference from the physics and record the verdict"
@@ -305,11 +436,21 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("--line", type=int, help="with init: the line in that file")
     cf.set_defaults(func=_cmd_confirm)
 
+    mu = sub.add_parser("mutate", help="change the solver one small step at a time and report which changes the specs"
+                                       " catch (runs the code: trusted code or the sandbox only); see docs/mutate.md")
+    mu.add_argument("specs", nargs="+", help="spec files, as for run")
+    mu.add_argument("--target", required=True, help="the solver file to change (restored afterwards)")
+    mu.add_argument("--timeout", type=_seconds, default=120.0, help="seconds per run of the specs (default 120)")
+    mu.add_argument("--limit", type=int, help="try only the first N changes")
+    mu.add_argument("--function", action="append", metavar="NAME",
+                    help="change only the body of this function (repeat for more); for a file that also holds"
+                         " reference code, which must not be changed")
+    mu.add_argument("--json", metavar="FILE", help="write one record per change as JSON to FILE, or to stdout with -")
+    mu.set_defaults(func=_cmd_mutate)
+
     r = sub.add_parser("references", help="list the exact reference solutions in physverify.references")
     r.set_defaults(func=_cmd_references)
 
-    s = sub.add_parser("mcp", help="run a minimal MCP server on stdio with the tools run_checks and confirm_claim")
-    s.set_defaults(func=_cmd_mcp)
     return parser
 
 

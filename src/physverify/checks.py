@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 
@@ -40,6 +41,7 @@ class Result:
 class OrderResult(Result):
     expected: float = float("nan")
     fitted: float = float("nan")
+    fitted_se: float = float("nan")  # standard error of the fitted order; nan with fewer than three fit points
     hs: tuple = ()
     errors: tuple = ()
     acceptance: str = ""  # the rule a PASS had to meet, in words (reported in the JSON output)
@@ -65,6 +67,86 @@ class Check:
 
 class SkipCheck(Exception):
     """Raise inside a check to report SKIP with this message (e.g. an optional dependency is missing)."""
+
+
+def as_numbers(values) -> np.ndarray:
+    """`values` as an array to subtract: integers and booleans as float (uint8 0 - 255 wraps to 1), complex kept."""
+    a = np.asarray(values)
+    if a.dtype.kind in "biu":
+        return a.astype(float)
+    if a.dtype.kind in "cf":
+        return a
+    try:
+        return a.astype(float)
+    except (TypeError, ValueError):  # objects that are not numbers: leave them to the caller
+        return a
+
+
+def integer_values(x):
+    """`x` as an array of Python ints when every entry has an integer type (not bool), else None."""
+    a = np.asarray(x)
+    if a.dtype.kind in "iu":
+        return a.astype(object)
+    if a.dtype == object and a.size and all(isinstance(t, (int, np.integer)) and not isinstance(t, bool)
+                                            for t in a.flat):
+        return np.vectorize(int, otypes=[object])(a)
+    return None
+
+
+def exact_values(x):
+    """`x` as an array of exact numbers (Python ints, and Fractions for floats, which converts each double exactly)
+    when every entry is a finite real number and at least one is an integer; else None. Used where integers meet
+    a tolerance: converting 2**53 + 1 to float made it equal to 2**53."""
+    ints = integer_values(x)
+    if ints is not None:
+        return ints
+    a = np.asarray(x)
+    if a.dtype.kind != "f" or a.size == 0 or not np.all(np.isfinite(a)):
+        return None
+    return np.vectorize(lambda v: Fraction(float(v)), otypes=[object])(a)
+
+
+def exact_comparison(got, ref, rtol: float, atol: float):
+    """When either side holds integers and both are finite reals: (|got - ref|, atol + rtol |ref|), both exact,
+    broadcast to one shape. None otherwise (the caller compares in floating point)."""
+    if integer_values(got) is None and integer_values(ref) is None:
+        return None
+    g, r = exact_values(got), exact_values(ref)
+    if g is None or r is None:
+        return None
+    g, r = np.broadcast_arrays(g, r)
+    # 0-d object arrays come back from arithmetic as bare Fractions; keep arrays
+    return (np.asarray(np.abs(g - r), dtype=object),
+            np.asarray(Fraction(float(atol)) + Fraction(float(rtol)) * np.abs(r), dtype=object))
+
+
+def abs_difference(a, b):
+    """|a - b| as floats, with integers subtracted exactly before the conversion: in floats 2**53 + 1 and
+    2**53 are the same number, so a difference of 1 between integer counts was reported as 0."""
+    exact = exact_comparison(a, b, 0.0, 0.0)
+    if exact is not None:
+        return exact[0].astype(float)
+    return np.abs(as_numbers(a) - as_numbers(b))
+
+
+def no_evidence(what: str, *arrays) -> Result | None:
+    """What to report instead of PASS when the values a check compared give no evidence (issue #118).
+
+    INCONCLUSIVE when any of them is empty (nothing was compared), FAIL when any value is NaN or inf (a NaN
+    compares False, so `err > tol` let it through), None when they are usable. Every check that reports PASS
+    from computed values calls this first.
+    """
+    for values in arrays:
+        a = np.asarray(values)
+        if a.size == 0:
+            return Result(INCONCLUSIVE, f"{what}: no values to compare, so nothing was tested")
+        try:
+            finite = bool(np.all(np.isfinite(a)))
+        except TypeError:  # an object array: leave it to the check
+            continue
+        if not finite:
+            return Result(FAIL, f"{what}: NaN or inf values, so the comparison means nothing")
+    return None
 
 
 def requires(*modules: str) -> None:

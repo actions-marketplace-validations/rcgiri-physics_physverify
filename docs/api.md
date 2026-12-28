@@ -25,6 +25,8 @@ The functions most specs need. Each has a docstring with the details, collected 
 | `patch_study(integrate, rhs_ref, y0, slope, t_end, ns)` | A linear solution reproduced to round-off. |
 | `trajectory_order_study(runs, exact, t_compare, order, period=None)` | From whole trajectories, at one fixed time. |
 | `check_order(hs, errors, expected, atol=None)` | The verdict from step sizes and errors; `atol` adds an accuracy requirement on the finest grid, reported apart from the order. |
+| `check_order_mc(hs, errors, stderr, expected, level=0.99)` | The verdict for Monte Carlo errors with standard errors (strong order of SDE schemes): PASS when the confidence interval of the fitted order lies inside the band, FAIL when outside, INCONCLUSIVE when it overlaps the edge. False-alarm rate measured in its docstring. |
+| `brownian_paths(ns, t_end=1.0, paths=1000, ref_factor=16, *, dim=None, rng=None)` | Draws independent fine-grid Brownian increments per step count in `ns` and sums them onto each coarse grid, returning `(coarse, fine)` pairs for strong-order studies. |
 | `check_exact(hs, errors)` | The verdict when every error should be at round-off. |
 | `fit_order_error(hs, errors)` | The fitted order and its standard error. |
 | `gci(f_fine, f_medium, f_coarse, r)` | Grid convergence index (Roache; Celik et al. 2008): observed order, Richardson extrapolate, error band. |
@@ -40,6 +42,37 @@ The functions most specs need. Each has a docstring with the details, collected 
 | `damped_sinusoid_fit(t, y, t_start, t_stop)` | Complex frequency of a ringdown. |
 | `decay_rate(t, y, t_skip=None)` | Exponential decay rate, skipping the start-up transient (found automatically when `t_skip` is not given). |
 | `residual_check(solve, residual, tols)` | An iterative solver's residual follows the tolerance it was asked for. |
+
+## Units (`physverify.quantities`)
+
+| Name | What it does |
+|---|---|
+| `compare_quantities(value, expected, rtol=1e-8, atol=0)` | Compares values that may carry pint units: converts to the reference's units, FAILs on different dimensions or units on one side only. When integers are involved the comparison is exact, tolerance included. pint is optional (`pip install physverify[units]`). |
+
+## 2D and 3D heat equation (`physverify.heat`)
+
+| Name | What it does |
+|---|---|
+| `check_laplacian(apply, dim, bc, ns=(8, 16, 32), order=2)` | Discrete Laplacian against the exact one, boundary nodes included; names the node kind with the largest error. |
+| `check_heat_order(solve, dim, bc, ns=(8, 16, 32), order=2, steps=None)` | Whole-solver order study on a manufactured solution. |
+| `check_source_balance(solve, dim)` | Uniform source in an insulated box: mean of u grows by q t. |
+| `heat_problem(dim, bc, n)` | The manufactured problem on one grid. |
+
+See [2D and 3D heat equation](checks/heat.md).
+
+## Long-time behaviour (`physverify.longtime`)
+
+| Name | What it does |
+|---|---|
+| `check_energy_drift(t, q, expect="bounded", max_rel=0.1, qscale=None)` | One long run: is the error of a conserved quantity bounded (symplectic) or growing (secular drift)? Fits \|q - q0\| ~ t^k over doubling time windows; a bounded PASS also needs the largest relative error at most `max_rel`. |
+| `drift_exponent(t, q, windows=8)` | The fitted growth exponent k and the window envelope. |
+
+## Residual audit (`physverify.residual`)
+
+| Name | What it does |
+|---|---|
+| `check_residual(residual, points, scale=None, rtol=None, control=None)` | A condition evaluated at a known exact solution vanishes to round-off, relative to the size of the equation's terms. NumPy arrays or tensors; float32 recognised. See [Manufactured solutions](checks/manufactured-solutions.md#residual-audit-the-equation-itself-at-an-exact-solution). |
+| `residual_audit(conditions)` | Several named conditions of one problem; the message names any that do not vanish. |
 
 ## Identities and round trips (`physverify.identities`)
 
@@ -79,6 +112,7 @@ Checks that need no exact solution. See [Operator invariants](checks/operator-in
 | `check_advection_direction(evolve, x, u, t)` | A feature carried by velocity u moves by u t, in the direction of u (periodic 1-D grid). |
 | `check_force_gradient(potential, force, r)` | A conservative force equals -dU/dr (central difference). |
 | `check_path(vertices, segment_lengths=None, closed=False)` | A built wire or path has the expected segment lengths and closes if it should. |
+| `check_boundary_normals(points, normals, inside, eps=None)` | Boundary normals have unit length and point out of the domain. |
 
 ## Numerical controls (`physverify.steps`, `physverify.stochastic.ito`)
 
@@ -88,11 +122,11 @@ See [Numerical controls, paths and Itô integrals](checks/numerical-controls.md)
 |---|---|
 | `check_step_independence(run, dts, rtol=0.05, z=4.0)` | A quantity at a fixed physical time settles as dt shrinks; otherwise reports value ~ dt^k. |
 | `check_tolerance_response(run, tols, min_slope=0.5, floor=0.0)` | An adaptive solver's error follows its tolerance. |
-| `check_ito_integrals(generate, ps=(None,), h=1.0)` | Iterated Itô integrals satisfy exact identities and the isometry; a residual must fall with the series length. |
+| `check_ito_integrals(generate, ps=(None,), h=1.0)` | Iterated Itô integrals satisfy exact identities (with optional time integrals, Kloeden-Platen 2.21-2.22) and the isometry; a residual must fall with the series length. |
 
 ## Runge-Kutta tables (`physverify.butcher`)
 
-`check_tableau` (with `embedded=`, `claimed_embedded=`, `error_weights=`, `symplectic=`), `check_additive` and `additive_order_residuals` (IMEX and ARK pairs, coupling conditions included), `check_dense_output`, `dense_order` and `dense_residuals` (continuous extensions and point values), `square_tableau`, `symplectic_residual`, `TABLES`, `compare_tableau`, `tableau_order`, `order_residuals`, `linear_order`, `quadratic_order`, `stage_order`, `stability_function`, `stability_polynomials`, `r_infinity`, `a_stability_margin`, `is_stiffly_accurate`, `check_additive`, `additive_order_residuals`, `check_dense_output`, `dense_order`, `dense_residuals`, `check_rosenbrock`, `rosenbrock_residuals`, `w_condition_count`. See [Runge-Kutta tables](checks/runge-kutta.md).
+`check_tableau` (with `embedded=`, `claimed_embedded=`, `error_weights=`, `symplectic=`), `from_low_storage` (2N-storage coefficients to a table), `check_additive` (with `claimed_parts=`) and `additive_order_residuals` (IMEX and ARK pairs, coupling conditions included), `check_ssp` and `ssp_coefficient` (SSP coefficient), `check_dense_output`, `dense_order` and `dense_residuals` (continuous extensions and point values), `square_tableau`, `symplectic_residual`, `TABLES`, `compare_tableau`, `tableau_order`, `order_residuals`, `linear_order`, `quadratic_order`, `stage_order`, `stability_function`, `stability_polynomials`, `r_infinity`, `a_stability_margin`, `is_stiffly_accurate`, `check_additive`, `additive_order_residuals`, `check_dense_output`, `dense_order`, `dense_residuals`, `check_rosenbrock` (with `claimed_dae=`, `inexact_jacobian_dae=`), `rosenbrock_residuals`, `rosenbrock_dae_residuals`, `rosenbrock_dae_order`, `w_condition_count`. See [Runge-Kutta tables](checks/runge-kutta.md).
 
 ## Loading code (`physverify.loaders`)
 

@@ -48,6 +48,11 @@ BUGS = {
         families("mms", "patch"),
         "error plateaus only on runs where vx < 0; a forward launch never shows it",
     ),
+    "quad_drag_componentwise": BugInfo(
+        "quadratic drag is applied to each velocity component separately (c vx |vx| and c vy |vy|) instead of along the velocity vector",
+        families("mms", "reference", "patch"),
+        "error plateaus in quadratic-drag mode wherever both vx and vy are nonzero; vacuum and linear modes are untouched",
+    ),
     "landing_no_interp": BugInfo(
         "range is read from the last step before landing, with no interpolation",
         families("limit"),
@@ -103,8 +108,12 @@ def rhs_seeded(mode: str, bugs, p=PARAMS):
         elif mode == "quadratic":
             speed = abs(vx) if "quad_drag_speed_from_vx" in bugs else math.hypot(vx, vy)
             vx_used = abs(vx) if "quad_drag_abs_vx" in bugs else vx
-            ax -= k_quad * speed * vx_used
-            ay -= k_quad * speed * vy
+            if "quad_drag_componentwise" in bugs:
+                ax -= k_quad * vx * abs(vx)
+                ay -= k_quad * vy * abs(vy)
+            else:
+                ax -= k_quad * speed * vx_used
+                ay -= k_quad * speed * vy
         return np.array([vx, vy, ax, ay])
 
     return f

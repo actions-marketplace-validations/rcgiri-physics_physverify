@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from physverify import butcher
 from physverify.butcher import (
@@ -167,7 +168,7 @@ def test_additive_different_nodes_note():
     AI, bI = [[0, 0], [0.5, 0.5]], [0.5, 0.5]
     r = check_additive([AE, AI], [bE, bI], [[0, 0.5], [0, 1]], claimed=2)
     assert r.status == FAIL and "coupling conditions hold only up to order 1" in r.message
-    assert "complete for an autonomous problem" in r.message
+    assert "also cover f that depends on t" in r.message
 
 
 def test_audit_fixes():
@@ -244,6 +245,7 @@ def test_rosenbrock_c_and_d_against_row_sums():
     good = [0.25, -0.1043, 0.1035, -0.0362, 0, 0]
     r = check_rosenbrock(alpha, G, b, claimed=4, c=c, d=good, tol=1e-6)
     assert r.ok and "d agrees" in r.message and "c agrees" in r.message, r.message
+    assert check_rosenbrock(alpha, G, b, claimed=4, claimed_dae=4).ok  # RODAS satisfies DAE no. 18-22
     boost = [0.25, -0.1043, 0.1035, +0.0362, 0, 0]
     r = check_rosenbrock(alpha, G, b, claimed=4, c=c, d=boost, tol=1e-6)
     assert not r.ok and "d[3]" in r.message and "sign flipped" in r.message, r.message
@@ -288,3 +290,89 @@ def test_rosenbrock_dense_output_rodas3p():
     assert check_rosenbrock(al, G, b, claimed=3, dense=dense(b, c2, d), claimed_dense=3).status == FAIL
     r = check_rosenbrock(al, G, b, claimed=3, dense=dense(b, c, d)(0.5), claimed_dense=3, thetas=[0.5])
     assert r.status == PASS and "point value" in r.message
+
+
+def _sil3():
+    """Whitaker & Kar (2013), Eq. (6) with a = b = 3/8, c = 1/4, as in jax-cfd and dinosaur."""
+    Aex, Aim = np.zeros((4, 4)), np.zeros((4, 4))
+    for i, r in enumerate([[1 / 3], [1 / 6, 1 / 2], [1 / 2, -1 / 2, 1]]):
+        Aex[i + 1, :len(r)] = r
+    for i, r in enumerate([[1 / 6, 1 / 6], [1 / 3, 0, 1 / 3], [3 / 8, 0, 3 / 8, 1 / 4]]):
+        Aim[i + 1, :len(r)] = r
+    return [Aex, Aim], [np.array([1 / 2, -1 / 2, 1, 0]), np.array([3 / 8, 0, 3 / 8, 1 / 4])]
+
+
+def test_check_additive_part_claims_sil3():
+    from physverify.butcher import check_additive
+    As, bs = _sil3()
+    r = check_additive(As, bs, claimed=2, claimed_parts=(3, 2), label="SIL3")
+    assert r.status == "FAIL" and "part 1 has order 2 (linear order 3), claimed 3" in r.message
+    assert "lambda*y alone would show 3" in r.message
+    r = check_additive(As, bs, claimed=2, claimed_parts=(2, None))
+    assert r.status == "PASS" and "part 2" not in r.message
+    assert check_additive(As, bs, claimed=2, claimed_parts=(2,)).status == "FAIL"  # wrong length
+
+
+def test_from_low_storage_williamson_and_carpenter_kennedy():
+    from physverify.butcher import check_tableau, from_low_storage
+    A, b, c = from_low_storage([0, -5 / 9, -153 / 128], [1 / 3, 15 / 16, 8 / 15])
+    assert np.allclose(c, [0, 1 / 3, 3 / 4]) and check_tableau(A, b, c, claimed=3).status == "PASS"
+    # Carpenter & Kennedy (1994) five-stage fourth-order coefficients, as rationals from the report
+    A, b, c = from_low_storage(
+        [0, -567301805773 / 1357537059087, -2404267990393 / 2016746695238, -3550918686646 / 2091501179385,
+         -1275806237668 / 842570457699],
+        [1432997174477 / 9575080441755, 5161836677717 / 13612068292357, 1720146321549 / 2090206949498,
+         3134564353537 / 4481467310338, 2277821191437 / 14882151754819])
+    assert np.allclose(c, [0, 1432997174477 / 9575080441755, 2526269341429 / 6820363962896,
+                           2006345519317 / 3224310063776, 2802321613138 / 2924317926251])
+    assert check_tableau(A, b, c, claimed=4).status == "PASS"
+    A, b, c = from_low_storage([0, -5 / 9, -153 / 128], [1 / 3, 15 / 16, 0.5])  # a mistyped weight loses order 3
+    assert check_tableau(A, b, c, claimed=3).status == "FAIL"
+    with pytest.raises(ValueError):
+        from_low_storage([0, 1], [1])
+
+
+def _from_transformed(A, C, m, gamma):
+    """Hairer's transformed form (A, C, m) back to (alpha, Gamma, b): Gamma^-1 = I/gamma - C."""
+    G = np.linalg.inv(np.eye(len(m)) / gamma - np.tril(C, -1))
+    return np.asarray(A) @ G, G, np.asarray(m) @ G
+
+
+def test_rosenbrock_index1_dae_conditions():
+    """Index-1 DAE conditions (Steinebach, BIT 63:27, 2023, Tables 3-4). Rodas5P is built to satisfy 18-40 and
+    45-47; GRK4T (Kaps & Rentrop 1979) has ODE order 4 but fails no. 18. A separate run on Steinebach's problem 1
+    with GRK4T measured order 1.97 against 3.92 on y' = y cos t (round 18 corpus notes)."""
+    import json
+    import pathlib
+
+    from physverify.butcher import check_rosenbrock, rosenbrock_dae_order
+    d = json.loads((pathlib.Path(__file__).parent / "data" / "rodas5p.json").read_text())
+    A, C = np.array(d["A"]), np.zeros((8, 8))
+    C[1:, :7] = np.array(d["C"])[1:]
+    m = np.r_[A[-1, :-1], 1.0]
+    al, G, b = _from_transformed(A, C, m, d["gamma"])
+    bh = (m - np.eye(8)[-1]) @ G
+    r = check_rosenbrock(al, G, b, claimed=5, embedded=bh, claimed_embedded=4, claimed_dae=5,
+                         claimed_dae_embedded=4, inexact_jacobian_dae=True)
+    assert r.status == PASS and "no. 18-40" in r.message and "45-47 hold" in r.message, r.message
+    r = check_rosenbrock(al, G, b, claimed=5, embedded=bh, claimed_embedded=4, claimed_dae_embedded=5)
+    assert r.status == FAIL and "DAE order 4" in r.message
+    al2 = al.copy(); al2[5, 2] += 1e-4  # one changed coefficient
+    assert rosenbrock_dae_order(al2, G, b) < 5
+
+    A = np.zeros((4, 4)); A[1, 0] = 2.0; A[2, :2] = A[3, :2] = [4.524708207373116, 4.163528788597648]
+    C = np.zeros((4, 4)); C[1, 0] = -5.071675338776316; C[2, :2] = [6.020152728650786, 0.1597506846727117]
+    C[3, :3] = [-1.856343618686113, -8.505380858179826, -2.084075136023187]
+    al, G, b = _from_transformed(A, C, [3.957503746640777, 4.624892388363313, 0.6174772638750108,
+                                        1.282612945269037], 0.231)
+    assert check_rosenbrock(al, G, b, claimed=4).status == PASS
+    r = check_rosenbrock(al, G, b, claimed=4, claimed_dae=4, label="GRK4T")
+    assert r.status == FAIL and "18 (" in r.message and "DAE order 2" in r.message, r.message
+    assert check_rosenbrock(al, G, b, claimed=4, inexact_jacobian_dae=True).status == FAIL
+    assert check_rosenbrock(al, G, b, claimed=4, claimed_dae=2).status == PASS
+    with pytest.raises(ValueError):
+        check_rosenbrock(al, G, b, claimed=4, claimed_dae=6)
+    with pytest.raises(ValueError):
+        check_rosenbrock(al, G, b, claimed=4, claimed_dae_embedded=3)
+    with pytest.raises(ValueError, match="singular"):
+        check_rosenbrock(al, 0 * G, b, claimed=1, claimed_dae=3)

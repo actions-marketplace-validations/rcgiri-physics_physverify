@@ -6,6 +6,7 @@
 | projectile | quad_drag_factor_half | FLAGGED | FLAGGED | no | no | FLAGGED | mms, patch, reference |
 | projectile | quad_drag_speed_from_vx | FLAGGED | FLAGGED | no | no | FLAGGED | mms, patch, reference |
 | projectile | quad_drag_abs_vx | FLAGGED | no | no | no | FLAGGED | mms, patch |
+| projectile | quad_drag_componentwise | FLAGGED | FLAGGED | no | no | FLAGGED | mms, patch, reference |
 | projectile | landing_no_interp | no | no | no | FLAGGED | no | limit |
 | projectile | angle_not_converted | no | no | no | FLAGGED | no | limit |
 | projectile | euler_extra_step | no | no | no | no | FLAGGED | patch |
@@ -15,16 +16,19 @@
 | pendulum | (none) | ok | ok | ok | ok | ok | baseline (all should pass) |
 | pendulum | coupling_sign | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
 | pendulum | mass_matrix_missing_cos | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
+| pendulum | mass_matrix_coupling_length | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
 | pendulum | gravity_mass_missing | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
 | pendulum | rk4_stage4_time | FLAGGED | no | no | no | FLAGGED | mms, patch |
 | pendulum | swapped_lengths | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
 | pendulum | small_angle_gravity | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
+| pendulum | centripetal_sign_second | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
 | pendulum | euler_instead_of_rk4 | FLAGGED | FLAGGED | FLAGGED | no | no | invariant, mms, reference |
 | pendulum | rk4_weights | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | invariant, mms, patch, reference |
 | pendulum | rk4_full_step_stage2 | FLAGGED | FLAGGED | FLAGGED | no | FLAGGED | mms, patch, reference |
 | kepler | (none) | ok | ok | ok | ok | ok | baseline (all should pass) |
 | kepler | inverse_r_force | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
 | kepler | y_force_sign | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
+| kepler | swapped_force_components | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
 | kepler | gm_one_percent | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | invariant, limit, mms, patch, reference |
 | kepler | softening_left_on | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED | mms, patch, reference |
 | kepler | euler_instead_of_rk4 | FLAGGED | FLAGGED | FLAGGED | FLAGGED | no | invariant, mms, reference |
@@ -36,15 +40,17 @@
 | heat1d | extra_time_step | no | no | n/a | n/a | FLAGGED | patch |
 | heat1d | unstable_dt | FLAGGED | FLAGGED | n/a | n/a | FLAGGED | mms, patch, reference |
 | heat1d | source_time_shift | no | no | n/a | n/a | FLAGGED | patch |
+| heat1d | insulated_boundary | FLAGGED | FLAGGED | n/a | n/a | FLAGGED | mms, patch, reference |
 | sod | (none) | n/a | ok | ok | n/a | n/a | baseline (all should pass) |
 | sod | gamma_wrong | n/a | FLAGGED | FLAGGED | n/a | n/a | reference |
 | sod | nonconservative_momentum | n/a | no | FLAGGED | n/a | n/a | invariant |
-| sod | wave_speed_without_sound | n/a | no | no | n/a | n/a | none (blind spot) |
+| sod | momentum_flux_missing_p | n/a | FLAGGED | FLAGGED | n/a | n/a | invariant, reference |
+| sod | wave_speed_without_sound | n/a | FLAGGED | no | n/a | n/a | reference |
 | sod | last_step_not_clipped | n/a | no | FLAGGED | n/a | n/a | invariant |
-| sod | reflective_boundary | n/a | no | no | n/a | n/a | none (blind spot) |
+| sod | reflective_boundary | n/a | FLAGGED | no | n/a | n/a | reference |
 
-Bugs seeded: 37. Flagged by at least one check: 35. Missed by all: 2 (sod/wave_speed_without_sound, sod/reflective_boundary).
-Of the 35 flagged: 35 by at least one FAIL, 0 only by INCONCLUSIVE or ERROR.
+Bugs seeded: 43. Flagged by at least one check: 43. Missed by all: 0.
+Of the 43 flagged: 43 by at least one FAIL, 0 only by INCONCLUSIVE or ERROR.
 Bug-free baselines with a false alarm: 0 of 5.
-Bugs flagged per family: mms 27, reference 26, invariant 22, limit 14, patch 27.
-Bugs flagged by that family alone: mms 0, reference 0, invariant 2, limit 2, patch 3.
+Bugs flagged per family: mms 32, reference 34, invariant 26, limit 16, patch 32.
+Bugs flagged by that family alone: mms 0, reference 2, invariant 2, limit 2, patch 3.

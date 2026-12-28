@@ -55,13 +55,15 @@ physverify init verify_solver.py --solver mysolver --order 4
 
 This writes a spec for `mysolver.integrate` with the step counts filled in. Fill in the two places marked TODO (the equations and a starting state); until then every check reports ERROR.
 
+If you would rather not write Python, the equations can go in `pyproject.toml` as text: see [A spec in pyproject.toml](declarative.md).
+
 ## 4. Other ways to run it
 
 ```bash
-physverify run my_spec.py --html report.html   # a web page with convergence plots
-physverify run my_spec.py --json -             # machine-readable output
-physverify run my_spec.py --budget 60          # at most about a minute per check
-pytest my_spec.py                              # each check becomes a pytest test
+physverify run verify_solver.py --html report.html   # a web page with convergence plots
+physverify run verify_solver.py --json -             # machine-readable output
+physverify run verify_solver.py --budget 60          # at most about a minute per check
+pytest verify_solver.py                               # each check becomes a pytest test (the file name must start with verify_)
 ```
 
 ## What if my code has no source-term hook?

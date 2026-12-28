@@ -10,7 +10,7 @@ had order 6.
 from __future__ import annotations
 
 from fractions import Fraction
-from math import factorial
+from math import factorial, isfinite
 
 import numpy as np
 
@@ -18,11 +18,18 @@ from .checks import FAIL, PASS, Result
 
 
 def _exact(x) -> bool:
-    return isinstance(x, (int, Fraction)) and not isinstance(x, bool)
+    return isinstance(x, (int, np.integer, Fraction)) and not isinstance(x, (bool, np.bool_))
+
+
+def _plain(values) -> list:
+    """NumPy integers as Python ints, so offsets given as np.array([0, 1]) are exact like a list (they switched a
+    rational stencil to the approximate comparison); everything else unchanged."""
+    return [int(v) if isinstance(v, np.integer) else v for v in np.asarray(values, dtype=object).ravel()]
 
 
 def stencil_moments(offsets, weights, upto: int) -> list:
     """Taylor moments m_0..m_upto of a stencil; exact when offsets and weights are integers or Fractions."""
+    offsets, weights = _plain(offsets), _plain(weights)
     exact = all(map(_exact, weights)) and all(map(_exact, offsets))
     out = []
     for n in range(upto + 1):
@@ -34,14 +41,19 @@ def stencil_moments(offsets, weights, upto: int) -> list:
 def stencil_order(offsets, weights, deriv: int, *, tol: float = 1e-10, max_order: int = 20):
     """(scale, order): m_deriv (1 for a consistent stencil) and the order of accuracy, or (m_deriv, None)
     when a lower moment is nonzero (the stencil does not approximate this derivative)."""
+    offsets, weights = _plain(offsets), _plain(weights)
     if len(offsets) != len(weights):
         raise ValueError("offsets and weights differ in length")
     m = stencil_moments(offsets, weights, deriv + max_order)
-    norm = max(1.0, max(abs(float(w)) for w in weights))
-    if any(abs(float(x)) > tol * norm for x in m[:deriv]):
+    if all(map(_exact, m)):  # rational weights: a moment is zero or it is not (1e-12 is not round-off here)
+        nonzero = [x != 0 for x in m]
+    else:
+        norm = max(1.0, max(abs(float(w)) for w in weights))
+        nonzero = [abs(float(x)) > tol * norm for x in m]
+    if any(nonzero[:deriv]):
         return float(m[deriv]), None
     for n in range(deriv + 1, len(m)):
-        if abs(float(m[n])) > tol * norm:
+        if nonzero[n]:
             return float(m[deriv]), n - deriv
     return float(m[deriv]), max_order
 
@@ -54,6 +66,12 @@ def check_stencil(offsets, weights, deriv: int, *, claimed: int | None = None, d
     exactly. FAIL for a lower moment that is not zero, a scale other than 1 (a missing factor such as 1/2),
     or an order below `claimed`.
     """
+    offsets, weights = _plain(offsets), _plain(weights)
+    if isinstance(divisor, np.integer):
+        divisor = int(divisor)
+    # integers and Fractions are always finite, and may be too large for a float
+    if not all(_exact(x) or isfinite(float(x)) for values in ((divisor,), offsets, weights) for x in values):
+        return Result(FAIL, "the stencil offsets, weights and divisor must be finite")
     if _exact(divisor) and all(map(_exact, weights)):
         w = [Fraction(x, divisor) for x in weights]
     else:
@@ -62,7 +80,8 @@ def check_stencil(offsets, weights, deriv: int, *, claimed: int | None = None, d
     name = {1: "first", 2: "second", 3: "third", 4: "fourth"}.get(deriv, f"{deriv}th")
     if order is None:
         return Result(FAIL, f"the stencil does not approximate the {name} derivative: a lower Taylor moment is not zero")
-    if abs(scale - 1) > tol:
+    exact = all(map(_exact, w)) and all(map(_exact, offsets))
+    if (stencil_moments(offsets, w, deriv)[deriv] != 1) if exact else abs(scale - 1) > tol:
         return Result(FAIL, f"the stencil gives {scale:.6g} times the {name} derivative (order {order});"
                             " a factor is missing from the weights or the divisor")
     if claimed is not None and order < claimed:
@@ -117,12 +136,18 @@ def check_quadrature(nodes, weights, *, claimed: int, interval=(-1.0, 1.0), alph
             return float(moments(k))
     if not np.all(np.isfinite(w)) or not np.all(np.isfinite(x)):
         return Result(FAIL, "the quadrature nodes or weights are not finite")
-    scale = abs(exact(0)) or 1.0
+    degrees = range(max(claimed, 2 * len(x)) + 1)
+    ref = [exact(k) for k in degrees]
+    bad_ref = [k for k, e in zip(degrees, ref) if not np.isfinite(e)]
+    if bad_ref:  # NaN moments made every comparison False, and the rule passed (Codex review 2026-11-30)
+        return Result(FAIL, f"the exact moment of x^{bad_ref[0]} is {ref[bad_ref[0]]}, not a finite number, so the"
+                            " rule cannot be checked against it; check moments=")
+    scale = abs(ref[0]) or 1.0
     reached = -1
     first_bad = None
-    for k in range(max(claimed, 2 * len(x)) + 1):
-        e, g = exact(k), float(np.sum(w * t ** k))
-        if abs(g - e) > rtol * max(abs(e), scale):
+    for k in degrees:
+        e, g = ref[k], float(np.sum(w * t ** k))
+        if not abs(g - e) <= rtol * max(abs(e), scale):
             first_bad = (k, g, e)
             break
         reached = k

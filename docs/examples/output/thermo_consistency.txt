@@ -1,0 +1,14 @@
+PASS p = -dA/dV at T = 280 K
+PASS p = -dA/dV at T = 330 K
+PASS p = -dA/dV at T = 400 K
+PASS S = -dA/dT at V = 12 L/mol
+PASS S = -dA/dT at V = 40 L/mol
+PASS Maxwell relation at T = 280 K
+PASS Maxwell relation at T = 330 K
+PASS Maxwell relation at T = 400 K
+PASS c_p = dh/dT at p = 80 kPa
+PASS c_p = dh/dT at p = 120 kPa
+PASS pressure ignoring T, checked only at T = T0
+FAIL pressure ignoring T, checked at T = 330 K
+PASS entropy with the wrong volume sign, checked only at V = V0
+FAIL entropy with the wrong volume sign, checked at V = 12 L/mol

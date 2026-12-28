@@ -12,7 +12,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 24 checks: 1 ERROR, 23 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:95](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L95): `gravity = g if "gravity_sign" in bugs else -g`
+    - [benchmark/pvbench/problems/projectile.py:100](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L100): `gravity = g if "gravity_sign" in bugs else -g`
 
 ## projectile / linear_drag_missing_mass
 
@@ -22,7 +22,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 24 checks: 6 EXACT, 7 FAIL, 11 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:93](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L93): `k_lin = b if "linear_drag_missing_mass" in bugs else b / m`
+    - [benchmark/pvbench/problems/projectile.py:98](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L98): `k_lin = b if "linear_drag_missing_mass" in bugs else b / m`
 
 ## projectile / quad_drag_factor_half
 
@@ -32,7 +32,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 24 checks: 6 EXACT, 7 FAIL, 11 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:94](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L94): `k_quad = (rho * Cd * area / m) if "quad_drag_factor_half" in bugs else 0.5 * rho * Cd * area / m`
+    - [benchmark/pvbench/problems/projectile.py:99](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L99): `k_quad = (rho * Cd * area / m) if "quad_drag_factor_half" in bugs else 0.5 * rho * Cd * area / m`
 
 ## projectile / quad_drag_speed_from_vx
 
@@ -42,7 +42,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 24 checks: 6 EXACT, 7 FAIL, 11 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:104](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L104): `speed = abs(vx) if "quad_drag_speed_from_vx" in bugs else math.hypot(vx, vy)`
+    - [benchmark/pvbench/problems/projectile.py:109](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L109): `speed = abs(vx) if "quad_drag_speed_from_vx" in bugs else math.hypot(vx, vy)`
 
 ## projectile / quad_drag_abs_vx
 
@@ -52,7 +52,17 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch
 - Outcome of its 24 checks: 6 EXACT, 4 FAIL, 14 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:105](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L105): `vx_used = abs(vx) if "quad_drag_abs_vx" in bugs else vx`
+    - [benchmark/pvbench/problems/projectile.py:110](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L110): `vx_used = abs(vx) if "quad_drag_abs_vx" in bugs else vx`
+
+## projectile / quad_drag_componentwise
+
+- Change: quadratic drag is applied to each velocity component separately (c vx |vx| and c vy |vy|) instead of along the velocity vector
+- Expected symptom: error plateaus in quadratic-drag mode wherever both vx and vy are nonzero; vacuum and linear modes are untouched
+- Predicted to be flagged by: mms, patch, reference
+- Flagged by: mms, patch, reference
+- Outcome of its 24 checks: 6 EXACT, 7 FAIL, 11 PASS
+- Where it is switched on:
+    - [benchmark/pvbench/problems/projectile.py:111](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L111): `if "quad_drag_componentwise" in bugs:`
 
 ## projectile / landing_no_interp
 
@@ -62,7 +72,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: limit
 - Outcome of its 24 checks: 8 EXACT, 1 FAIL, 15 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:162](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L162): `if "landing_no_interp" in bugs:`
+    - [benchmark/pvbench/problems/projectile.py:171](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L171): `if "landing_no_interp" in bugs:`
 
 ## projectile / angle_not_converted
 
@@ -72,7 +82,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: limit
 - Outcome of its 24 checks: 8 EXACT, 1 FAIL, 15 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:154](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L154): `rad = angle_deg if "angle_not_converted" in bugs else math.radians(angle_deg)`
+    - [benchmark/pvbench/problems/projectile.py:163](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L163): `rad = angle_deg if "angle_not_converted" in bugs else math.radians(angle_deg)`
 
 ## projectile / euler_extra_step
 
@@ -92,7 +102,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, reference
 - Outcome of its 14 checks: 3 EXACT, 11 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/projectile.py:201](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L201): `if method == "euler" and "euler_instead_of_rk4" in bugs:`
+    - [benchmark/pvbench/problems/projectile.py:210](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/projectile.py#L210): `if method == "euler" and "euler_instead_of_rk4" in bugs:`
     - [benchmark/pvbench/problems/_common.py:46](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/_common.py#L46): `if "euler_instead_of_rk4" in bugs:`
 
 ## projectile / rk4_weights
@@ -123,7 +133,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, mms, patch, reference
 - Outcome of its 6 checks: 5 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/pendulum.py:98](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L98): `sign = 1.0 if "coupling_sign" in bugs else -1.0`
+    - [benchmark/pvbench/problems/pendulum.py:110](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L110): `sign = 1.0 if "coupling_sign" in bugs else -1.0`
 
 ## pendulum / mass_matrix_missing_cos
 
@@ -133,7 +143,17 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, mms, patch, reference
 - Outcome of its 6 checks: 5 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/pendulum.py:96](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L96): `c = 1.0 if "mass_matrix_missing_cos" in bugs else math.cos(d)`
+    - [benchmark/pvbench/problems/pendulum.py:107](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L107): `c = 1.0 if "mass_matrix_missing_cos" in bugs else math.cos(d)`
+
+## pendulum / mass_matrix_coupling_length
+
+- Change: mass matrix coupling entry m2*L2*cos(theta1-theta2) drops the L2 factor
+- Expected symptom: error plateaus; energy not conserved; small-oscillation frequencies shift, because the joint's coupled inertia changes and not just its angle dependence
+- Predicted to be flagged by: invariant, limit, mms, patch, reference
+- Flagged by: invariant, limit, mms, patch, reference
+- Outcome of its 6 checks: 6 FAIL
+- Where it is switched on:
+    - [benchmark/pvbench/problems/pendulum.py:108](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L108): `coupling_L = 1.0 if "mass_matrix_coupling_length" in bugs else L2`
 
 ## pendulum / gravity_mass_missing
 
@@ -143,7 +163,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 6 checks: 6 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/pendulum.py:99](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L99): `gravity_mass = m1 if "gravity_mass_missing" in bugs else (m1 + m2)`
+    - [benchmark/pvbench/problems/pendulum.py:112](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L112): `gravity_mass = m1 if "gravity_mass_missing" in bugs else (m1 + m2)`
 
 ## pendulum / rk4_stage4_time
 
@@ -163,7 +183,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, mms, patch, reference
 - Outcome of its 6 checks: 5 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/pendulum.py:100](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L100): `L_w1 = L2 if "swapped_lengths" in bugs else L1`
+    - [benchmark/pvbench/problems/pendulum.py:113](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L113): `L_w1 = L2 if "swapped_lengths" in bugs else L1`
 
 ## pendulum / small_angle_gravity
 
@@ -173,7 +193,17 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, mms, patch, reference
 - Outcome of its 6 checks: 5 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/pendulum.py:101](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L101): `sin_t2 = t2 if "small_angle_gravity" in bugs else math.sin(t2)`
+    - [benchmark/pvbench/problems/pendulum.py:114](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L114): `sin_t2 = t2 if "small_angle_gravity" in bugs else math.sin(t2)`
+
+## pendulum / centripetal_sign_second
+
+- Change: centripetal coupling term in the second equation has the wrong sign
+- Expected symptom: error plateaus; energy not conserved; small-oscillation frequencies unchanged because quadratic in omega1
+- Predicted to be flagged by: invariant, mms, patch, reference
+- Flagged by: invariant, mms, patch, reference
+- Outcome of its 6 checks: 5 FAIL, 1 PASS
+- Where it is switched on:
+    - [benchmark/pvbench/problems/pendulum.py:111](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/pendulum.py#L111): `sign2 = -1.0 if "centripetal_sign_second" in bugs else 1.0`
 
 ## pendulum / euler_instead_of_rk4
 
@@ -213,7 +243,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 7 checks: 6 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/kepler.py:71](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L71): `magnitude = gm_used / r if "inverse_r_force" in bugs else gm_used / (r * r)`
+    - [benchmark/pvbench/problems/kepler.py:78](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L78): `magnitude = gm_used / r if "inverse_r_force" in bugs else gm_used / (r * r)`
 
 ## kepler / y_force_sign
 
@@ -223,7 +253,18 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 7 checks: 7 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/kepler.py:73](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L73): `ay = magnitude * uy if "y_force_sign" in bugs else -magnitude * uy`
+    - [benchmark/pvbench/problems/kepler.py:80](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L80): `ay = magnitude * uy if "y_force_sign" in bugs else -magnitude * uy`
+
+## kepler / swapped_force_components
+
+- Change: the force components are swapped: acceleration points along (y, x) instead of (x, y)
+- Expected symptom: the force is the true force mirrored across y = x, so it points along the radius only on the diagonals; energy and angular momentum drift, and every check that evaluates the force sees it
+- Predicted to be flagged by: invariant, limit, mms, patch, reference
+- Flagged by: invariant, limit, mms, patch, reference
+- Outcome of its 7 checks: 7 FAIL
+- Where it is switched on:
+    - [benchmark/pvbench/problems/kepler.py:81](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L81): `ax = -magnitude * uy if "swapped_force_components" in bugs else -magnitude * ux`
+    - [benchmark/pvbench/problems/kepler.py:82](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L82): `if "swapped_force_components" in bugs:`
 
 ## kepler / gm_one_percent
 
@@ -233,7 +274,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 7 checks: 6 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/kepler.py:65](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L65): `gm_used = gm * 1.01 if "gm_one_percent" in bugs else gm`
+    - [benchmark/pvbench/problems/kepler.py:72](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L72): `gm_used = gm * 1.01 if "gm_one_percent" in bugs else gm`
 
 ## kepler / softening_left_on
 
@@ -243,7 +284,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: invariant, limit, mms, patch, reference
 - Outcome of its 7 checks: 6 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/kepler.py:66](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L66): `eps2 = SOFTENING**2 if "softening_left_on" in bugs else 0.0`
+    - [benchmark/pvbench/problems/kepler.py:73](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/kepler.py#L73): `eps2 = SOFTENING**2 if "softening_left_on" in bugs else 0.0`
 
 ## kepler / euler_instead_of_rk4
 
@@ -283,7 +324,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 5 checks: 5 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/heat1d.py:136](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L136): `dx = 1.0 / n_nodes if "dx_off_by_one" in bugs else dx_nominal`
+    - [benchmark/pvbench/problems/heat1d.py:144](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L144): `dx = 1.0 / n_nodes if "dx_off_by_one" in bugs else dx_nominal`
 
 ## heat1d / alpha_ignored
 
@@ -293,7 +334,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 5 checks: 5 FAIL
 - Where it is switched on:
-    - [benchmark/pvbench/problems/heat1d.py:137](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L137): `alpha_used = 1.0 if "alpha_ignored" in bugs else ALPHA`
+    - [benchmark/pvbench/problems/heat1d.py:145](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L145): `alpha_used = 1.0 if "alpha_ignored" in bugs else ALPHA`
 
 ## heat1d / extra_time_step
 
@@ -303,7 +344,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: patch
 - Outcome of its 5 checks: 1 FAIL, 4 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/heat1d.py:134](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L134): `if "extra_time_step" in bugs:`
+    - [benchmark/pvbench/problems/heat1d.py:142](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L142): `if "extra_time_step" in bugs:`
 
 ## heat1d / unstable_dt
 
@@ -313,7 +354,7 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: mms, patch, reference
 - Outcome of its 5 checks: 4 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/heat1d.py:131](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L131): `r_used = 0.6 if "unstable_dt" in bugs else R`
+    - [benchmark/pvbench/problems/heat1d.py:139](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L139): `r_used = 0.6 if "unstable_dt" in bugs else R`
 
 ## heat1d / source_time_shift
 
@@ -323,7 +364,17 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Flagged by: patch
 - Outcome of its 5 checks: 1 FAIL, 4 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/heat1d.py:146](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L146): `t_source = (i + 1) * dt if "source_time_shift" in bugs else i * dt`
+    - [benchmark/pvbench/problems/heat1d.py:154](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L154): `t_source = (i + 1) * dt if "source_time_shift" in bugs else i * dt`
+
+## heat1d / insulated_boundary
+
+- Change: the walls are updated with zero gradient (u[0] = u[1]) instead of being held at the Dirichlet value 0
+- Expected symptom: the profile stops decaying at the walls and the total heat stays near its start value instead of draining out (on the 9-node sine mode it rises from 0.628 to 0.690 by t = 0.1, where the correct solver falls to 0.314), so the error plateaus at O(1) and no study converges; the patch solution, which is zero at both walls, is lost, and the time-only and space-only refinements fail as well
+- Predicted to be flagged by: mms, patch, reference
+- Flagged by: mms, patch, reference
+- Outcome of its 5 checks: 5 FAIL
+- Where it is switched on:
+    - [benchmark/pvbench/problems/heat1d.py:156](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/heat1d.py#L156): `if "insulated_boundary" in bugs:`
 
 ## sod / gamma_wrong
 
@@ -331,9 +382,9 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Expected symptom: wrong wave speeds and plateaus in Sod's problem; the smooth wave has uniform pressure, so it may not see it
 - Predicted to be flagged by: reference
 - Flagged by: invariant, reference
-- Outcome of its 3 checks: 2 FAIL, 1 PASS
+- Outcome of its 5 checks: 4 FAIL, 1 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/sod.py:172](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L172): `gamma_flux = 5.0 / 3.0 if "gamma_wrong" in bugs else GAMMA`
+    - [benchmark/pvbench/problems/sod.py:198](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L198): `gamma_flux = 5.0 / 3.0 if "gamma_wrong" in bugs else GAMMA`
 
 ## sod / nonconservative_momentum
 
@@ -341,19 +392,29 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Expected symptom: momentum not conserved. Predicted before running: the Sod reference check too, through a wrong shock speed. Observed: its order falls from 0.63 to 0.43, still inside the wide band a discontinuous solution needs, so only the conservation check flags it
 - Predicted to be flagged by: invariant
 - Flagged by: invariant
-- Outcome of its 3 checks: 1 FAIL, 2 PASS
+- Outcome of its 5 checks: 1 FAIL, 4 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/sod.py:200](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L200): `if "nonconservative_momentum" in bugs:`
+    - [benchmark/pvbench/problems/sod.py:227](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L227): `if "nonconservative_momentum" in bugs:`
+
+## sod / momentum_flux_missing_p
+
+- Change: the momentum flux is rho*u*u, missing its +p term
+- Expected symptom: predicted before running: Sod's problem fails (no pressure gradient carries momentum, so the wave structure is wrong); the acoustic wave and the pulse checks fail (sound is the perturbation pressure gradient); conservation fails (the end faces must carry the boundary pressure). The smooth density wave cannot see it: with uniform pressure the dropped term is the same constant at every face, so it cancels in the flux differences
+- Predicted to be flagged by: invariant, reference
+- Flagged by: invariant, reference
+- Outcome of its 5 checks: 4 FAIL, 1 PASS
+- Where it is switched on:
+    - [benchmark/pvbench/problems/sod.py:221](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L221): `p_mom = 0.0 if "momentum_flux_missing_p" in bugs else p`
 
 ## sod / wave_speed_without_sound
 
 - Change: the Rusanov dissipation uses |u| instead of |u| + c
-- Expected symptom: predicted before running: oscillations at the discontinuities, flagged by the Sod reference check. Observed: the scheme stayed stable and was slightly more accurate (less dissipation), and it is still in conservation form, so no check flags it. A blind spot: the bug is a stability risk, not a wrong answer on this problem
-- Predicted to be flagged by: nothing (blind spot)
-- Flagged by: nothing
-- Outcome of its 3 checks: 1 EXACT, 2 PASS
+- Expected symptom: predicted before running: oscillations at the discontinuities, flagged by the Sod reference check. Observed: on Sod's problem the scheme stayed stable and was slightly more accurate (less dissipation). An acoustic wave in a fluid at rest (u = 0) exposes it: the dissipation vanishes, the scheme becomes central differences with forward Euler, which is unstable, and the error grows
+- Predicted to be flagged by: reference
+- Flagged by: reference
+- Outcome of its 5 checks: 1 EXACT, 2 FAIL, 2 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/sod.py:196](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L196): `wave = np.abs(u) if "wave_speed_without_sound" in bugs else np.abs(u) + c`
+    - [benchmark/pvbench/problems/sod.py:223](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L223): `wave = np.abs(u) if "wave_speed_without_sound" in bugs else np.abs(u) + c`
 
 ## sod / last_step_not_clipped
 
@@ -361,14 +422,14 @@ Predictions and symptoms were written from reasoning before the checks were run.
 - Expected symptom: an O(dt) time error, the same order as the scheme's own, so the order studies pass; the conservation check uses the intended time and sees the extra momentum
 - Predicted to be flagged by: invariant
 - Flagged by: invariant
-- Outcome of its 3 checks: 1 FAIL, 2 PASS
+- Outcome of its 5 checks: 1 FAIL, 4 PASS
 
 ## sod / reflective_boundary
 
 - Change: the boundary cells reflect (velocity negated) instead of letting waves out
-- Expected symptom: nothing until a wave reaches a boundary, which does not happen before t_end: a documented blind spot of every check here
-- Predicted to be flagged by: nothing (blind spot)
-- Flagged by: nothing
-- Outcome of its 3 checks: 1 EXACT, 2 PASS
+- Expected symptom: nothing in Sod's problem, where no wave reaches a boundary before t_end. An acoustic pulse sent out through the open end exposes it: the reflected pulse stays in the domain
+- Predicted to be flagged by: reference
+- Flagged by: reference
+- Outcome of its 5 checks: 1 EXACT, 1 FAIL, 3 PASS
 - Where it is switched on:
-    - [benchmark/pvbench/problems/sod.py:183](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L183): `if "reflective_boundary" in bugs:`
+    - [benchmark/pvbench/problems/sod.py:209](https://github.com/rcgiri-physics/physverify/blob/main/benchmark/pvbench/problems/sod.py#L209): `if "reflective_boundary" in bugs:`

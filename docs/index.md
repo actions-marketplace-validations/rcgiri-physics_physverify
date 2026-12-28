@@ -15,7 +15,7 @@ physverify demo
 **Run it on every push:** add the [GitHub Action](ci.md) to your workflow; a failed check fails the job.
 
 ```yaml
-      - uses: rcgiri-physics/physverify@v0.9.0
+      - uses: rcgiri-physics/physverify@v0.12.0
         with:
           specs: tests/verify_*.py
 ```
@@ -52,12 +52,12 @@ Each check reports **PASS**, **FAIL**, **EXACT** (reproduced to round-off), **IN
 
 ## Does it work?
 
-- **Runge–Kutta table census (2026-11):** 847 tables from 34 libraries checked against their order conditions; 791 pass, 39 fail, and five reports have been confirmed by maintainers so far. See [the census](census.md); the tables are published as [runge-kutta-catalog](https://github.com/rcgiri-physics/runge-kutta-catalog) ([doi:10.5281/zenodo.24412889](https://doi.org/10.5281/zenodo.24412889)).
+- **Runge–Kutta table census (2026-11):** 847 tables from 34 libraries checked against their order conditions; 791 pass and 39 fail. Reports to the libraries and the maintainers' replies are counted on [the census page](census.md), with dates; the tables are published as [runge-kutta-catalog](https://github.com/rcgiri-physics/runge-kutta-catalog) ([doi:10.5281/zenodo.24412889](https://doi.org/10.5281/zenodo.24412889)).
 - **Confirming review claims (100 repositories, 2026-11):** five AI reviewers reviewed 100 public physics repositories. On the 50 that earlier testing had found clean, 119 review claims were each checked by a run: 40 changed a result (33 distinct defects in 19 repositories), 51 were real but minor, 10 were wrong and 18 could not be settled. So review finds real defects that testing missed, and a run is what tells them from the wrong ones. Counts within this sample only; see [Checking an AI code review](ai-review.md).
 
 ![Of 119 claims checked on repositories tested clean: 40 changed a result, 51 were real but minor, 10 were wrong, 18 stayed open](images/claim-outcomes.svg)
 
-- **Seeded bugs:** of 37 bugs added one at a time to five small solvers, it caught 35, with no false alarms on the bug-free versions. The bugs and the checks were written by the same person, so this shows the tool works as designed; it is not a promise about other code.
+- **Seeded bugs:** of 43 bugs added one at a time to five small solvers, it caught all 43 (two of them only after checks were added for those two), with no false alarms on the bug-free versions. 37 of the bugs and all the checks were written by the same person (six bugs came from outside contributors), so this mostly shows the tool works as designed; it is not a promise about other code.
 - **Public repositories:** it was tried on more than 500 public physics repositories in a locked-down container and found confirmed bugs in some of them; see [Results on real code](results.md).
 
 ## Where to go next
@@ -71,4 +71,4 @@ Each check reports **PASS**, **FAIL**, **EXACT** (reproduced to round-off), **IN
 
 If physverify helps your work, please cite it: [doi:10.5281/zenodo.23534512](https://doi.org/10.5281/zenodo.23534512) (all versions; each release also has its own DOI on Zenodo).
 
-physverify is actively evolving (version 0.9.0), welcoming contributions and test cases from the computational physics community. Status: under active development and maintenance, tested on a growing corpus of public physics codes; releases come at milestones. See [how to help](https://github.com/rcgiri-physics/physverify/blob/main/CONTRIBUTING.md) and [GitHub issues](https://github.com/rcgiri-physics/physverify/issues).
+physverify is actively evolving (version 0.12.0), welcoming contributions and test cases from the computational physics community. Status: under active development and maintenance, tested on a growing corpus of public physics codes; releases come at milestones. See [how to help](https://github.com/rcgiri-physics/physverify/blob/main/CONTRIBUTING.md) and [GitHub issues](https://github.com/rcgiri-physics/physverify/issues).

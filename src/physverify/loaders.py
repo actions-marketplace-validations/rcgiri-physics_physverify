@@ -8,8 +8,12 @@ simulation file can be imported on a machine without matplotlib.
 from __future__ import annotations
 
 import ast
+import contextlib
+import functools
 import importlib
+import importlib.machinery
 import importlib.util
+import os
 import sys
 import types
 from pathlib import Path
@@ -129,6 +133,36 @@ def run_script(path, *, argv=(), stubs=None, inputs=None) -> tuple[dict, str]:
     return globs, out.getvalue()
 
 
+class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """Compile the module from its .py file every time, never from a cached .pyc. A .pyc is trusted when the
+    source's mtime and size match what it recorded, so a same-size edit within the file system's mtime
+    resolution would otherwise run the old code, also in a fresh process."""
+
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
+class _SourceOnlyFinder:
+    """Find modules of the spec folders with _SourceOnlyLoader; everything else is left to the usual finders."""
+
+    def __init__(self, folders, roots):
+        self.folders, self.roots = folders, roots
+
+    def find_spec(self, fullname, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec is None or type(spec.loader) is not importlib.machinery.SourceFileLoader:
+            return None
+        f = spec.origin
+        if "site-packages" in f or "dist-packages" in f:
+            return None
+        p = _resolved(f)
+        if not p or not _under(p, [_resolved(str(d)) for d in self.folders]) or _under(p, self.roots):
+            return None
+        spec.loader = _SourceOnlyLoader(fullname, f)
+        return spec
+
+
 def load_module_from_path(name: str, path, stubs=()):
     path = Path(path)
     if not path.is_file():
@@ -139,7 +173,7 @@ def load_module_from_path(name: str, path, stubs=()):
     old_flag = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        spec = importlib.util.spec_from_file_location(name, path)
+        spec = importlib.util.spec_from_file_location(name, path, loader=_SourceOnlyLoader(name, str(path)))
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         try:
@@ -312,3 +346,89 @@ def repairs_note(module) -> str:
     """'tested after repairs: ...' for a module from load_repaired, or '' when nothing was changed."""
     reps = getattr(module, "__repairs__", [])
     return f"tested after repairs to the published source: {'; '.join(reps)}" if reps else ""
+
+
+_SPEC_FOLDERS: set = set()  # folders of every spec loaded in this process
+
+
+@functools.cache
+def _resolved(f: str) -> str:
+    """A module file's resolved path, case-folded where the file system is; cached, because resolving every
+    module's path on each check took about 0.1 s. '' when it cannot be resolved."""
+    try:
+        return os.path.normcase(str(Path(f).resolve()))
+    except (OSError, ValueError):
+        return ""
+
+
+def _under(p: str, folders) -> bool:
+    return any(p == d or p.startswith(d.rstrip(os.sep) + os.sep) for d in folders)
+
+
+def _python_roots() -> tuple:
+    """Folders of the running Python and its environment; modules there are never a spec's own code."""
+    roots = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
+    return tuple(p for p in (_resolved(r) for r in roots if r) if p)
+
+
+def spec_local(name, mod, folders, python_roots=None) -> bool:
+    """True for a module imported from one of `folders`: the user's solver code, not physverify, the standard
+    library or an installed package (a project folder can hold a conda environment or a .venv)."""
+    f = getattr(mod, "__file__", None)
+    if not isinstance(f, str) or name == "physverify" or name.startswith("physverify."):
+        return False
+    if "site-packages" in f or "dist-packages" in f:
+        return False
+    p = _resolved(f)
+    if not p or not _under(p, [_resolved(str(d)) for d in folders]):
+        return False
+    return not _under(p, python_roots if python_roots is not None else _python_roots())
+
+
+@contextlib.contextmanager
+def spec_modules(folder: Path, own: dict):
+    """Run code as if this spec's folder were the only one loaded.
+
+    Two spec folders can each have a `solver.py`. Python caches modules by name, so without this the second
+    spec would import, or a check would later look up, the first folder's `solver` (issue #116). Inside the
+    block, modules from every spec folder are hidden, the modules this spec imported earlier (`own`) are put
+    back, and its folder comes first on sys.path. Modules imported inside the block are added to `own`, and
+    on exit sys.modules and sys.path are as they were. Modules of the spec folders are compiled from their
+    source, never from a cached .pyc (see _SourceOnlyLoader).
+    """
+    _SPEC_FOLDERS.add(folder)
+    saved_path = list(sys.path)
+    roots = _python_roots()
+    hidden = {n: m for n, m in list(sys.modules.items()) if spec_local(n, m, _SPEC_FOLDERS, roots)}
+    for n in hidden:
+        del sys.modules[n]
+    sys.modules.update(own)
+    if str(folder) in sys.path:
+        sys.path.remove(str(folder))
+    sys.path.insert(0, str(folder))
+    finder = _SourceOnlyFinder(_SPEC_FOLDERS, roots)
+    sys.meta_path.insert(0, finder)
+    importlib.invalidate_caches()
+    try:
+        yield
+    finally:
+        if finder in sys.meta_path:
+            sys.meta_path.remove(finder)
+        for n, m in list(sys.modules.items()):
+            if spec_local(n, m, _SPEC_FOLDERS, roots):
+                if spec_local(n, m, [folder], roots):
+                    own[n] = m
+                del sys.modules[n]
+        sys.modules.update(hidden)
+        sys.path[:] = saved_path
+        importlib.invalidate_caches()
+
+
+def in_spec_context(func, folder, own):
+    """`func`, called inside `spec_modules(folder, own)`, so an import it makes when called finds its own folder's modules."""
+    @functools.wraps(func)
+    def wrapped(*args, **kwargs):
+        with spec_modules(folder, own):
+            return func(*args, **kwargs)
+
+    return wrapped

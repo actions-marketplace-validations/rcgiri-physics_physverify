@@ -1,8 +1,8 @@
 """Run physverify work in a fresh Python process with a time limit.
 
 A new interpreter imports the code under test as it is on disk now, so an edit between two runs is always
-seen (a long-running process such as the MCP server keeps its first import), and a run that hangs can be
-killed. Used by `physverify confirm` and by the MCP tools. The child sends everything the code under test
+seen (a long-running process keeps its first import), and a run that hangs can be
+killed. Used by `physverify confirm` and `physverify mutate`. The child sends everything the code under test
 prints to stderr and writes its result as JSON after a marker line on stdout.
 """
 
@@ -101,9 +101,54 @@ def child_main(argv) -> int:
             from .agent import run_specs
 
             result = run_specs([Path(s) for s in rest])
+        elif mode == "specs_lines":  # the first argument is a file whose executed lines are recorded too
+            result = _run_tracing_lines(Path(rest[0]), [Path(s) for s in rest[1:]])
         else:
             print(f"physverify.isolate: unknown mode {mode!r}", file=sys.stderr)
             return 2
     real_stdout.write("\n" + MARKER + json.dumps(result) + "\n")
     real_stdout.flush()
     return 0
+
+
+_SPAWN_EVENTS = {"subprocess.Popen", "os.system", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "os.exec",
+                 "os.startfile", "_winapi.CreateProcess", "pty.spawn"}
+
+
+def _run_tracing_lines(target: Path, specs) -> dict:
+    """run_specs, also recording which lines of `target` ran (for physverify mutate)."""
+    import threading
+
+    from .agent import run_specs
+
+    want = os.path.normcase(str(target.resolve()))
+    lines: set[int] = set()
+    spawned: list[str] = []
+
+    def audit(event, args):
+        # code run in a child process (subprocess, multiprocessing) is invisible to the tracer, so its lines
+        # would be reported NOT RUN (issue #121); this process is a fresh one, so the hook does not outlive it
+        if event in _SPAWN_EVENTS and not spawned:
+            spawned.append(event)
+
+    sys.addaudithook(audit)
+
+    def tracer(frame, event, arg):
+        if os.path.normcase(os.path.abspath(frame.f_code.co_filename)) != want:
+            return None
+        if event in ("call", "line"):
+            lines.add(frame.f_lineno)
+        return tracer
+
+    sys.settrace(tracer)
+    threading.settrace(tracer)
+    try:
+        result = run_specs(specs)
+    finally:
+        sys.settrace(None)
+        threading.settrace(None)  # type: ignore[arg-type]
+    if spawned:  # the lines are incomplete: say so, and mutate then runs every change
+        result["child_process"] = spawned[0]
+    else:
+        result["target_lines"] = sorted(lines)
+    return result

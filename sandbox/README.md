@@ -35,7 +35,7 @@ Mistakes made while writing the first adapters, worth avoiding in the next ones:
 - Taichi fields can be padded to a block size; read only the first N rows.
 - With an unshifted pair potential, a pair crossing the cutoff changes the energy by V(r_c) whatever dt is. Choose starting positions with no pair near the cutoff, or the energy check measures the model, not the integrator.
 - For Butcher tables, check the order conditions (`physverify.butcher`) before running order studies; they settle the question exactly.
-- Corpus data location: set `PHYSVERIFY_CORPUS` (on the author's machine `G:\physverify-corpus`, to keep the C drive free).
+- Corpus data location: set `PHYSVERIFY_CORPUS` to the folder that holds the cloned repositories.
 - Fix the reference's convention before calling a mismatch a bug: a Thomas solver written for A x_{i-1} - C x_i + B x_{i+1} = F, a percolation test whose documented spanning means all four edges, a "protected fraction" defined by the symmetry algebra rather than its commutant.
 - Do not put a convergence probe at a re-entrant corner: the exact solution is singular there (order 2/3 in 2D).
 - A code that converges faster than expected is not a bug (a symmetric mode, midpoint sampling); write down the order you expect and why, and adjust only with a reason.
@@ -49,6 +49,7 @@ Mistakes made while writing the first adapters, worth avoiding in the next ones:
 - A source checkout is not installed, so `importlib.metadata.version("pkg")` in `pkg/__init__.py` raises `PackageNotFoundError`. The runner puts a `sitecustomize` on the path that answers `0+source` for the repository's own distribution names (from `pyproject.toml`, `setup.cfg`, `setup.py`), only when the package is not installed, and says so; `PHYSVERIFY_NO_METADATA_SHIM=1` turns it off.
 - A run killed with exit code 137 and no time-out was almost always stopped by the 2 GB memory limit; `sandbox.py` now says so. Store fewer frames or use a smaller grid.
 - `sandbox.py deps --clean <id> ...` empties `deps/<id>` before installing: `pip --target` leaves files of an earlier version in place, so a downgrade does not take.
+- The runner puts the repository on the import path (after `/deps`), and `src/` too when the packages live there, so an adapter can `import pkg` directly; set `PHYSVERIFY_NO_REPO_PATH=1` to leave it off.
 - `sandbox.py deps --source <id> ...` also allows source distributions and `git+https://` requirements (the image has git). Their build scripts run inside the locked-down install container, never on the host; a C extension still fails, since the image has no compiler.
 - `sandbox.py deps --prefix <id> ...` installs with `pip --prefix` instead of `--target`. Use it for wheels that put files outside site-packages (netgen/NGSolve put shared libraries under `../`), which `--target` drops; `run` adds the prefix's site-packages to `PYTHONPATH` and its `lib` to `LD_LIBRARY_PATH`.
 - A large install that is killed for memory (exit 137) can be retried with `PHYSVERIFY_MEMORY=4g`.

@@ -20,6 +20,33 @@ import numpy as np
 from .checks import FAIL, PASS, Result
 
 
+def _nonfinite(prefix: str, **arrays) -> Result | None:
+    """FAIL naming the inputs that hold NaN or inf, else None. A NaN coefficient makes every comparison with
+    tol False, so without this check a NaN residual could pass as a satisfied condition (review of 0.9.0)."""
+    bad = []
+    for name, x in arrays.items():
+        if x is None or callable(x):
+            continue
+        try:
+            arr = np.asarray(x, dtype=float)
+        except (TypeError, ValueError):
+            continue  # ragged input is left to the shape checks
+        if not np.all(np.isfinite(arr)):
+            bad.append(name)
+    if bad:
+        return Result(FAIL, prefix + f"non-finite coefficients (NaN or inf) in {', '.join(bad)}: invalid input,"
+                                     " no order conditions were checked")
+    return None
+
+
+def _residuals_finite(prefix: str, values) -> Result | None:
+    vals = np.asarray(list(values), dtype=float)
+    if not np.all(np.isfinite(vals)):
+        return Result(FAIL, prefix + "a residual of the order conditions is NaN or inf, so the conditions cannot be"
+                                     " said to hold: check the coefficients for NaN or overflow")
+    return None
+
+
 @cache
 def trees(order: int) -> tuple:
     """All rooted trees with `order` vertices, each a sorted tuple of child subtrees."""
@@ -214,7 +241,7 @@ def a_stability_margin(A, b) -> float:
     scale = max(1.0, float(np.max(np.abs(E.coef))))
     pts = [0.0, 1.0, -1.0]
     if E.degree() >= 2:
-        pts += [float(r.real) for r in E.deriv().roots() if abs(r.imag) < 1e-7 * max(1.0, abs(r))]
+        pts += [float(r.real) for r in E.deriv().roots() if abs(float(r.imag)) < 1e-7 * max(1.0, float(abs(r)))]
     lead = E.coef[-1] if E.degree() >= 1 else 0.0
     if E.degree() >= 1 and lead < -1e-12 * scale:
         return float("-inf")
@@ -294,12 +321,18 @@ def check_tableau(A, b, c=None, *, claimed: int, label: str = "", tol: float = 1
                     embedded = b - e.
     A table stored as s x (s - 1), or with an FSAL stage of weight 0, is padded first (`square_tableau`).
     """
+    prefix = f"{label}: " if label else ""
+    bad = _nonfinite(prefix, A=A, b=b, c=c, embedded=embedded, error_weights=error_weights)
+    if bad:
+        return bad
     A, b, c = square_tableau(A, b, c)
     top = max(max_order or claimed + 1, claimed)
     res = order_residuals(A, b, top)
+    bad = _residuals_finite(prefix, res.values())
+    if bad:
+        return bad
     p = tableau_order(A, b, max_order=top, tol=tol)
     shown = ", ".join(f"{q}: {r:.1e}" for q, r in res.items())
-    prefix = f"{label}: " if label else ""
     notes, fails = [], []
     if c is not None:
         rs = float(np.max(np.abs(np.asarray(A, float).sum(axis=1) - np.asarray(c, float))))
@@ -420,6 +453,10 @@ def check_tableau(A, b, c=None, *, claimed: int, label: str = "", tol: float = 1
 # at a single theta. A dense output of order q gives errors O(h^(q+1)) per step, so between steps the result is
 # only as good as min(p, q): the torchdiffeq bosh3 midpoint (order 1) made outputs 4e4 x the tolerance.
 
+# both endpoints: b(0) must reproduce y0 and b(1) the step (an interval from 0.1 missed a wrong b(0); review of 0.9.0)
+DEFAULT_THETAS = np.linspace(0.0, 1.0, 11)
+
+
 def _dense_table(A, n_weights, b=None):
     """A made square, and extended by the FSAL stage (row b) when the weights have one more entry than A has
     stages, as SciPy stores RK45.P. A table stored as s x (s - 1) is padded like `square_tableau`."""
@@ -442,7 +479,9 @@ def dense_residuals(A, b_of_theta, *, max_order: int = 5, thetas=None, b=None) -
     if thetas is None:
         if not callable(b_of_theta):
             raise ValueError("a fixed weight vector is the output at one theta: pass thetas=[theta]")
-        thetas = np.linspace(0.1, 1.0, 10)
+        thetas = DEFAULT_THETAS
+    if len(thetas) == 0:  # an empty list tested nothing and confirmed the order (issue #118)
+        raise ValueError("thetas is empty: give at least one theta at which to test the dense output")
     get = b_of_theta if callable(b_of_theta) else (lambda th: b_of_theta)
     sizes = {np.asarray(get(th), dtype=float).size for th in thetas}
     A = _dense_table(A, max(sizes), b)
@@ -456,16 +495,19 @@ def dense_residuals(A, b_of_theta, *, max_order: int = 5, thetas=None, b=None) -
             bw = np.asarray(get(th), dtype=float)
             w[:bw.size] = bw
             for t in trees(q):
-                r = max(r, abs(float(w @ _phi(t, A, e)) - th ** q / _gamma(t)))
+                d = abs(float(w @ _phi(t, A, e)) - th ** q / _gamma(t))
+                if np.isfinite(r):  # a NaN or inf at any theta stays: a later finite residual must not hide it
+                    r = d if not np.isfinite(d) else max(r, d)
         out[q] = r
     return out
 
 
 def dense_order(A, b_of_theta, *, max_order: int = 5, thetas=None, tol: float = 1e-8, b=None) -> int:
-    """Highest q <= max_order whose dense-output conditions hold within tol (0 if not even consistent)."""
+    """Highest q <= max_order whose dense-output conditions hold within tol (0 if not even consistent).
+    A NaN residual stops the count: NaN weights were reported as order 5 (issue #118)."""
     q = 0
     for p, r in dense_residuals(A, b_of_theta, max_order=max_order, thetas=thetas, b=b).items():
-        if r > tol:
+        if not r <= tol:
             break
         q = p
     return q
@@ -476,15 +518,107 @@ def check_dense_output(A, b_of_theta, *, claimed: int, label: str = "", thetas=N
     """PASS when the continuous extension (or one point value, with `thetas=[theta]`) has at least the claimed
     order on every theta given; FAIL with the residuals otherwise. A fixed weight vector needs `thetas=[theta]`
     (ValueError otherwise). Weights over an extra FSAL stage (SciPy's P) need `b`, the step's weights."""
+    prefix = f"{label}: " if label else ""
+    bad = _nonfinite(prefix, A=A, b=b, weights=b_of_theta)
+    if bad:
+        return bad
     res = dense_residuals(A, b_of_theta, max_order=claimed + 1, thetas=thetas, b=b)
+    bad = _residuals_finite(prefix + "dense output: ", res.values())
+    if bad:
+        return bad
+    tested = "theta = " + ", ".join(f"{float(t):g}" for t in (DEFAULT_THETAS if thetas is None else thetas))
     q = max((p for p in range(claimed + 2) if all(res[k] <= tol for k in range(1, p + 1))), default=0)
     shown = ", ".join(f"{p}: {r:.1e}" for p, r in res.items())
-    prefix = f"{label}: " if label else ""
     where = "the point value" if thetas is not None and len(thetas) == 1 else "the dense output"
     if q < claimed:
         return Result(FAIL, prefix + f"{where} should have order {claimed} but its conditions hold only up to {q}"
-                                     f" (largest residual per order: {shown})")
-    return Result(PASS, prefix + f"{where} has order {q if q <= claimed else f'at least {q}'} (claimed {claimed}; {shown})")
+                                     f" (largest residual per order: {shown}; tested at {tested})")
+    return Result(PASS, prefix + f"{where} has order {q if q <= claimed else f'at least {q}'} at the sampled points"
+                                 f" {tested} (claimed {claimed}; {shown})")
+
+
+def from_low_storage(A, B):
+    """The Butcher table (A, b, c) of a 2N-storage ("Williamson") Runge-Kutta method.
+
+    Williamson (1980, J. Comput. Phys. 35, 48) and Carpenter & Kennedy (1994, NASA TM-109112) give these methods by
+    two coefficient lists, for stages k = 1..s:  dU_k = A_k dU_{k-1} + h f(u_{k-1}),  u_k = u_{k-1} + B_k dU_k,
+    with dU_0 = 0 (so A_1 has no effect). Many CFD and spectral codes store only (A, B) and the stage times, so
+    the table is needed before `check_tableau` can be used. Compare the returned c with the code's stage times:
+    a code that evaluates time-dependent terms at other times than these is wrong even if the order is right.
+    Example: Williamson's third-order method, A = [0, -5/9, -153/128], B = [1/3, 15/16, 8/15], gives c = [0, 1/3, 3/4].
+    """
+    A2 = np.asarray(A, dtype=float).ravel()
+    B2 = np.asarray(B, dtype=float).ravel()
+    if A2.size != B2.size or A2.size == 0:
+        raise ValueError(f"A and B must have the same, nonzero length (got {A2.size} and {B2.size})")
+    s = B2.size
+    d = np.zeros(s)  # dU_k as a combination of h f(u_0), ..., h f(u_{s-1})
+    w = np.zeros(s)  # u_k - u_0 as the same combination
+    tab = np.zeros((s, s))
+    for k in range(s):
+        d = A2[k] * d
+        d[k] += 1.0
+        w = w + B2[k] * d
+        if k + 1 < s:
+            tab[k + 1] = w
+    return tab, w, tab.sum(axis=1)
+
+
+# --- strong stability preserving (SSP) coefficient ------------------------------------------------------
+# The SSP coefficient of (A, b) is Kraaijevanger's radius of absolute monotonicity R (Kraaijevanger 1991,
+# BIT 31, 482-528): with K = [[A, 0], [b^T, 0]], r <= R exactly when (I + rK) is invertible,
+# rK(I + rK)^{-1} >= 0 and (I + rK)^{-1} e >= 0 elementwise; the set of such r is the interval [0, R]
+# (Ferracina & Spijker 2005, Math. Comp. 74, Thm 2.2; Ketcheson 2008, SISC 30, sec. 2). A method is then SSP
+# for step sizes up to R times the forward Euler limit.
+
+def _absolutely_monotonic(K, r, tol):
+    n = K.shape[0]
+    try:
+        M = np.linalg.inv(np.eye(n) + r * K)
+    except np.linalg.LinAlgError:
+        return False
+    # entries of rK(I + rK)^{-1} are O(r), a forbidden negative one O(r^2): tolerate roundoff relative to r,
+    # or a fixed tolerance would report sqrt(tol) for a method whose coefficient is 0 (classical RK4)
+    return bool((r * K @ M).min() >= -tol * max(r, 1.0) * r and (M @ np.ones(n)).min() >= -tol)
+
+
+def ssp_coefficient(A, b, *, rmax: float = 1e3, tol: float = 1e-12) -> float:
+    """SSP coefficient (radius of absolute monotonicity) of the method (A, b), by bisection to about 1e-12
+    relative; inf when it exceeds `rmax` (implicit Euler has inf), 0 when the method is not SSP at all."""
+    A, b, _ = square_tableau(A, b)
+    s = b.size
+    K = np.zeros((s + 1, s + 1))
+    K[:s, :s], K[s, :s] = A, b
+    if not np.all(np.isfinite(K)):
+        raise ValueError("A and b must be finite")
+    if _absolutely_monotonic(K, rmax, tol):
+        return float("inf")
+    lo, hi = 0.0, float(rmax)
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if _absolutely_monotonic(K, mid, tol):
+            lo = mid
+        else:
+            hi = mid
+    return 0.0 if lo < 1e-9 else lo  # below 1e-9 the tolerance, not the method, decides
+
+
+def check_ssp(A, b, *, claimed: float, label: str = "", rtol: float = 1e-8) -> Result:
+    """PASS when the SSP coefficient of (A, b) is at least the claimed value. A bare "SSP" label claims a
+    positive coefficient; pass the value the source gives (1 for Heun and Shu-Osher SSP3, 2 for SSP(3,2))."""
+    prefix = f"{label}: " if label else ""
+    bad = _nonfinite(prefix, A=A, b=b)
+    if bad:
+        return bad
+    if not (np.isfinite(claimed) and claimed > 0):
+        return Result(FAIL, prefix + f"claimed SSP coefficient {claimed!r} must be a positive number; nothing checked")
+    C = ssp_coefficient(A, b)
+    shown = "infinite (above 1000)" if C == float("inf") else f"{C:.6g}"
+    what = (f"SSP coefficient (Kraaijevanger radius of absolute monotonicity) {shown}, claimed {claimed:g}:"
+            " the method keeps any norm bound of forward Euler for steps up to that many times its limit")
+    if C >= claimed * (1 - rtol):
+        return Result(PASS, prefix + what)
+    return Result(FAIL, prefix + what)
 
 
 # --- additive (IMEX, ARK) methods -------------------------------------------------------------------
@@ -493,6 +627,10 @@ def check_dense_output(A, b_of_theta, *, claimed: int, label: str = "", thetas=N
 # colouring of its vertices by the parts; Phi uses A^{v(child root)} on each edge (Kennedy & Carpenter 2003,
 # Appl. Numer. Math. 44, sec. 2; Hairer, Norsett & Wanner I, sec. II.15, P-series). Checking each part alone
 # (one colour) misses the mixed conditions: a pair can have order 3 per part and order 2 together.
+# Non-autonomous f_v(t, y), each part at its own time t + c^v_i h: a t-derivative of f_v at stage i adds a
+# leaf with factor c^v_i, and with c^v = A^v e that is the factor of a leaf of colour v; the exact flow
+# weights both trees 1/gamma(t). So the coloured conditions are complete for f(t, y) too, also when the
+# parts' nodes differ (as in GARK methods, Sandu & Guenther 2015, SINUM 53, sec. 2, internal consistency).
 
 def _colourings(t, n):
     """All colourings of tree t by n colours, as (colour, (coloured children...))."""
@@ -536,16 +674,34 @@ def additive_order_residuals(As, bs, max_order: int = 4) -> dict:
 
 
 def check_additive(As, bs, cs=None, *, claimed: int, label: str = "", tol: float = 1e-8,
-                   max_order: int | None = None) -> Result:
+                   max_order: int | None = None, claimed_parts=None) -> Result:
     """PASS when the additive (IMEX/ARK) method of the parts (A^v, b^v) has the claimed order as a pair,
     coupling conditions included; FAIL otherwise, saying whether the parts alone or only the coupling fail.
 
-    If `cs` is given, each part's row sums must equal its c, and the parts' c must agree with each other
-    (the usual assumption of the coupling conditions; a pair with different nodes needs more conditions
-    than are checked here, so it is reported)."""
+    `claimed_parts` (one order per part, None to skip a part) checks a claim made about the parts separately,
+    such as "third order for the explicit terms, second order for the implicit terms". Each part's order and
+    linear order (on y' = lambda y) are reported: jax-cfd and NeuralGCM's dinosaur documented SIL3 (Whitaker &
+    Kar 2013) as third order explicitly, but its explicit part has order 2 and linear order 3 (2026-12).
+
+    If `cs` is given, each part's row sums must equal its c. Parts may have different nodes (Pareschi & Russo
+    2005 need them): the conditions checked also cover f(t, y), as the comment above _colourings explains."""
+    prefix = f"{label}: " if label else ""
+    if len(As) != len(bs) or (cs is not None and len(cs) != len(As)):
+        counts = f"{len(As)} coefficient matrices and {len(bs)} weight vectors"
+        if cs is not None:
+            counts += f" and {len(cs)} node vectors"
+        return Result(FAIL, prefix + f"{counts}: every part needs its own A and b (and c); invalid input, nothing checked")
+    if len(As) < 1:
+        return Result(FAIL, prefix + "no parts given; nothing checked")
+    bad = _nonfinite(prefix, **{f"A{v + 1}": A for v, A in enumerate(As)}, **{f"b{v + 1}": b for v, b in enumerate(bs)},
+                     **({f"c{v + 1}": c for v, c in enumerate(cs)} if cs is not None else {}))
+    if bad:
+        return bad
     top = max(max_order or claimed + 1, claimed)
     res = additive_order_residuals(As, bs, top)
-    prefix = f"{label}: " if label else ""
+    bad = _residuals_finite(prefix, [x for pair in res.values() for x in pair])
+    if bad:
+        return bad
     p_all = p_pure = 0
     for q, (ra, rp) in res.items():
         if rp <= tol and p_pure == q - 1:
@@ -565,10 +721,23 @@ def check_additive(As, bs, cs=None, *, claimed: int, label: str = "", tol: float
             if np.max(np.abs(A.sum(axis=1)[: c.size] - c[: A.shape[0]])) > tol:
                 fails.append(f"row sums of part {v + 1} differ from its c")
         nodes_differ = nodes_differ or any(c.size != cs[0].size or np.max(np.abs(c - cs[0])) > tol for c in cs[1:])
-    if nodes_differ:
-        notes.append("the parts have different nodes c: the conditions checked here are complete for an autonomous"
-                     " problem, but when each part evaluates f at its own time t + c h, time is not one shared variable"
-                     " and further conditions apply (not checked; to check them, write t as a state variable)")
+    if nodes_differ and not fails:
+        notes.append("the parts have different nodes c; with each part evaluating f at its own time t + c h and"
+                     " each c equal to its part's row sums, these conditions also cover f that depends on t")
+    if claimed_parts is not None:
+        if len(claimed_parts) != len(As):
+            return Result(FAIL, prefix + f"{len(claimed_parts)} part claims for {len(As)} parts; invalid input, nothing checked")
+        for v, (A, b, q) in enumerate(zip(As, bs, claimed_parts)):
+            if q is None:
+                continue
+            p_v = tableau_order(A, b, max_order=max(q + 1, 2), tol=tol)
+            lin = linear_order(A, b, max_order=max(q + 2, 3), tol=tol)
+            part = f"part {v + 1} has order {p_v} (linear order {lin})"
+            if p_v < q:
+                extra = (f"; a convergence test on y' = lambda*y alone would show {lin} and miss this" if lin >= q else "")
+                fails.append(f"{part}, claimed {q}" + extra)
+            else:
+                notes.append(f"{part}, claimed {q}: confirmed")
     if p_all < claimed:
         if p_pure >= claimed:
             fails.insert(0, f"each part has order {claimed} alone, but the coupling conditions hold only up to order"
@@ -650,12 +819,14 @@ def rosenbrock_residuals(alpha, gamma, b, max_order: int = 5, *, w_method: bool 
 
 def rosenbrock_dense_residuals(alpha, gamma, b_of_theta, *, max_order: int = 5, thetas=None,
                                w_method: bool = False) -> dict:
-    """{order: largest residual} of the dense output over the thetas (default 0.1, 0.2, ..., 1). `b_of_theta` is
+    """{order: largest residual} of the dense output over the thetas (default 0, 0.1, ..., 1). `b_of_theta` is
     a callable theta -> weights, or a fixed vector with `thetas=[theta]` (one point value)."""
     if thetas is None:
         if not callable(b_of_theta):
             raise ValueError("a fixed weight vector is the output at one theta: pass thetas=[theta]")
-        thetas = np.linspace(0.1, 1.0, 10)
+        thetas = DEFAULT_THETAS
+    if len(thetas) == 0:  # check_rosenbrock(..., thetas=[]) confirmed the dense order from no point (issue #118)
+        raise ValueError("thetas is empty: give at least one theta at which to test the dense output")
     get = b_of_theta if callable(b_of_theta) else (lambda th: b_of_theta)
     out = {p: 0.0 for p in range(1, max_order + 1)}
     for th in thetas:
@@ -665,10 +836,61 @@ def rosenbrock_dense_residuals(alpha, gamma, b_of_theta, *, max_order: int = 5, 
     return out
 
 
+def rosenbrock_dae_residuals(alpha, gamma, b) -> dict:
+    """{number: residual} of the extra order conditions for index-1 DAEs y' = f(y, z), 0 = g(y, z), as numbered in
+    Steinebach (BIT 63:27, 2023), Table 3 (no. 18-40, from Roche 1988), and Table 4 no. 45-47 (Jax: at least order
+    2 for index-1 problems with an inexact Jacobian). With a_i the row sums of alpha, beta_i those of B = alpha +
+    Gamma (diagonal gamma included) and W = B^-1. Raises ValueError when B is singular (a zero gamma_ii)."""
+    al = np.asarray(alpha, dtype=float)
+    G = np.asarray(gamma, dtype=float)
+    b = np.asarray(b, dtype=float)
+    B = al + G
+    if abs(np.linalg.det(B)) < 1e-300 or np.linalg.cond(B) > 1e14:
+        raise ValueError("alpha + Gamma is singular (a zero gamma_ii?): the index-1 DAE conditions need its inverse")
+    W = np.linalg.inv(B)
+    a, beta = al.sum(axis=1), B.sum(axis=1)
+    a2, a3 = a ** 2, a ** 3
+    X = al @ W @ a2
+    Ab = al @ beta
+    cond = {
+        18: (b @ W @ a2, 1),
+        19: ((b * a) @ al @ W @ a2, 1 / 4), 20: (b @ W @ a3, 1),
+        21: (b @ W @ (a * Ab), 1 / 2), 22: (b @ W @ (a * X), 1),
+        23: ((b * a) @ al @ W @ a3, 1 / 5), 24: ((b * a) @ al @ W @ (a * Ab), 1 / 10),
+        25: ((b * a) @ al @ W @ (a * X), 1 / 5), 26: (b @ (Ab * X), 1 / 10),
+        27: ((b * a2) @ al @ W @ a2, 1 / 5), 28: (b @ B @ (a * X), 1 / 20), 29: (b @ X ** 2, 1 / 5),
+        30: (b @ W @ a ** 4, 1), 31: (b @ W @ (a2 * Ab), 1 / 2), 32: (b @ W @ (a2 * X), 1),
+        33: (b @ W @ (a * (al @ B @ beta)), 1 / 6), 34: (b @ W @ (a * (al @ a2)), 1 / 3),
+        35: (b @ W @ (a * (al @ W @ a3)), 1), 36: (b @ W @ (a * (al @ W @ (a * Ab))), 1 / 2),
+        37: (b @ W @ (a * (al @ W @ (a * X))), 1), 38: (b @ W @ Ab ** 2, 1 / 4),
+        39: (b @ W @ (Ab * X), 1 / 2), 40: (b @ W @ X ** 2, 1),
+        45: (b @ G.sum(axis=1), 0), 46: (b @ al @ W @ a, 1 / 2), 47: (b @ W @ a, 1),
+    }
+    return {k: abs(float(v) - t) for k, (v, t) in cond.items()}
+
+
+# the DAE order each condition belongs to (Steinebach 2023, Table 3)
+_DAE_ORDER = {18: 3, **{k: 4 for k in range(19, 23)}, **{k: 5 for k in range(23, 41)}}
+
+
+def rosenbrock_dae_order(alpha, gamma, b, *, tol: float = 1e-8) -> int:
+    """Highest p <= 5 for which the index-1 DAE conditions of order <= p (no. 18-40) hold; 2 when no. 18 fails.
+    Orders 1 and 2 need no extra conditions; the ODE conditions are separate and not included here."""
+    res = rosenbrock_dae_residuals(alpha, gamma, b)
+    p = 2
+    for q in (3, 4, 5):
+        if all(res[k] <= tol for k, o in _DAE_ORDER.items() if o == q):
+            p = q
+        else:
+            break
+    return p
+
+
 def check_rosenbrock(alpha, gamma, b, *, claimed: int, label: str = "", w_method: bool = False,
                      claimed_embedded: int | None = None, embedded=None, tol: float = 1e-8,
                      max_order: int | None = None, c=None, d=None, dense=None, claimed_dense: int | None = None,
-                     thetas=None) -> Result:
+                     thetas=None, claimed_dae: int | None = None, claimed_dae_embedded: int | None = None,
+                     inexact_jacobian_dae: bool = False) -> Result:
     """PASS when the Rosenbrock method (alpha, Gamma, b) has the claimed order; with w_method=True, the order
     for any Jacobian approximation (W-method). Gamma is the full lower-triangular matrix with gamma_ii on the
     diagonal. Also reports R(inf) and A-stability, from the RK method (alpha + Gamma, b).
@@ -679,11 +901,24 @@ def check_rosenbrock(alpha, gamma, b, *, claimed: int, label: str = "", w_method
     to first order (Boost.odeint rosenbrock4 stores d4 = +0.0362 for RODAS's -0.0362, 2026).
 
     `dense` with `claimed_dense`: the dense-output weights b(theta) (a callable, or one vector with `thetas=[theta]`),
-    checked for that order at every theta (default 0.1, ..., 1). Codes that store the interpolant in transformed form
-    (Rodas: y0 + theta (y1 - y0) + theta (theta - 1)(...)) must be converted to weights on the k_i first."""
+    checked for that order at every theta (default 0, 0.1, ..., 1). Codes that store the interpolant in transformed form
+    (Rodas: y0 + theta (y1 - y0) + theta (theta - 1)(...)) must be converted to weights on the k_i first.
+
+    `claimed_dae` (3, 4 or 5; `claimed_dae_embedded` for the embedded weights): the extra conditions for index-1
+    DAEs (Roche 1988; numbered 18-40 in Steinebach, BIT 2023, Table 3), which ODE tests cannot see: a method of
+    ODE order 4 can drop to order 2 in the algebraic variable. `inexact_jacobian_dae=True`: Jax's conditions
+    45-47, order 2 for index-1 DAEs with an approximate Jacobian (Rodas4P2, Rodas5P)."""
     top = max(max_order or claimed + 1, claimed)
     kind = "W-method" if w_method else "Rosenbrock (exact Jacobian)"
     prefix = f"{label}: " if label else ""
+    bad = _nonfinite(prefix, alpha=alpha, gamma=gamma, b=b, embedded=embedded, c=c, d=d, dense=dense)
+    if bad:
+        return bad
+    if callable(dense):
+        for th in (DEFAULT_THETAS if thetas is None else thetas):
+            bad = _nonfinite(prefix, **{f"dense weights at theta={float(th):g}": dense(th)})
+            if bad:
+                return bad
 
     def order_of(bb):
         res = rosenbrock_residuals(alpha, gamma, bb, top, w_method=w_method)
@@ -745,6 +980,32 @@ def check_rosenbrock(alpha, gamma, b, *, claimed: int, label: str = "", w_method
                          f" (claimed {claimed_dense}; {shd})")
     elif claimed_dense is not None:
         raise ValueError("claimed_dense given without dense weights")
+    if claimed_dae_embedded is not None and embedded is None:
+        raise ValueError("claimed_dae_embedded given without embedded weights")
+    for which, q, bb in (("", claimed_dae, b), ("embedded weights: ", claimed_dae_embedded, embedded)):
+        if q is None:
+            continue
+        if q not in (1, 2, 3, 4, 5):
+            raise ValueError(f"DAE order {q}: the index-1 conditions are implemented up to order 5")
+        res = rosenbrock_dae_residuals(alpha, gamma, bb)
+        pd = rosenbrock_dae_order(alpha, gamma, bb, tol=tol)
+        wrong = [k for k, o in _DAE_ORDER.items() if o <= q and res[k] > tol]
+        if wrong:
+            fails.append(f"{which}index-1 DAE order {q} claimed, but DAE condition(s) "
+                         + ", ".join(f"{k} ({res[k]:.1e})" for k in wrong[:6]) + (" ..." if len(wrong) > 6 else "")
+                         + f" fail (Steinebach 2023, Table 3); DAE order {pd}")
+        else:
+            nos = {3: "18", 4: "18-22", 5: "18-40"}.get(q)
+            notes.append(f"{which}index-1 DAE conditions up to order {q} hold (no. {nos})" if nos
+                         else f"{which}index-1 DAE order {q} needs no extra conditions")
+    if inexact_jacobian_dae:
+        res = rosenbrock_dae_residuals(alpha, gamma, b)
+        wrong = [k for k in (45, 46, 47) if res[k] > tol]
+        if wrong:
+            fails.append("inexact-Jacobian DAE conditions (Jax; Steinebach 2023, Table 4) fail: "
+                         + ", ".join(f"{k} ({res[k]:.1e})" for k in wrong))
+        else:
+            notes.append("inexact-Jacobian DAE conditions 45-47 hold (order 2 for index-1 DAEs with any Jacobian)")
     B = np.asarray(alpha, dtype=float) + G
     notes.append(f"R(inf) = {r_infinity(B, b):.3g}, A-stability margin {a_stability_margin(B, b):.2g}"
                  " (stability of the linear test equation, same for W-methods)")
@@ -779,8 +1040,11 @@ TABLES = {
 
 
 def _drop_fsal(A, b, tol: float = 1e-14):
-    """Without a last FSAL stage (row equal to b, weight 0 in b): codes store such tables with or without it."""
-    if A.shape[0] > 1 and abs(b[-1]) <= tol and np.allclose(A[-1, :-1], b[:-1], atol=tol, rtol=0):
+    """Without a last FSAL stage (row equal to b, weight 0 in b): codes store such tables with or without it.
+    Only when no other stage uses it (its column of A is zero): dropping a stage that feeds another one would
+    remove an active coupling, and a two-stage table then matched the one-stage implicit midpoint."""
+    if (A.shape[0] > 1 and abs(b[-1]) <= tol and np.allclose(A[-1], b, atol=tol, rtol=0)
+            and np.all(np.abs(A[:, -1]) <= tol)):
         return A[:-1, :-1], b[:-1]
     return A, b
 
@@ -788,7 +1052,10 @@ def _drop_fsal(A, b, tol: float = 1e-14):
 def compare_tableau(A, b, name: str, *, tol: float = 1e-10) -> Result:
     """A code's copy of a published table (one of `TABLES`) has the published coefficients."""
     ref = TABLES[name]
-    A1, b1 = _drop_fsal(*square_tableau(A, b)[:2])
+    A1, b1, _ = square_tableau(A, b)
+    if not (np.all(np.isfinite(A1)) and np.all(np.isfinite(b1))):
+        return Result(FAIL, f"{name}: the candidate table contains non-finite coefficients")
+    A1, b1 = _drop_fsal(A1, b1, min(1e-14, tol))  # with tol = 0 a coupling of 1e-15 is a coupling
     A2, b2 = _drop_fsal(*square_tableau(ref["A"], ref["b"])[:2])
     if A1.shape != A2.shape:
         return Result(FAIL, f"{name}: {A1.shape[0]} stages, the published table has {A2.shape[0]}")

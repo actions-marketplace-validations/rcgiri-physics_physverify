@@ -36,6 +36,18 @@ def test_time_grid_check_catches_the_extra_step_only_for_exact_binary_steps():
     assert time_grid_check(lambda n: counted_times(0.0, 2.0, n), 0.0, 2.0, (4, 8, 20)).status == PASS
 
 
+def test_time_grid_check_reports_empty_and_nonfinite_times():
+    empty = time_grid_check(lambda n: [], 0.0, 1.0, (2,))
+    assert empty.status == FAIL and "no times" in empty.message
+    for times in ([0.0, 0.5, np.nan], [0.0, np.inf, 1.0]):
+        invalid = time_grid_check(lambda n, times=times: times, 0.0, 1.0, (2,))
+        assert invalid.status == FAIL and "non-finite" in invalid.message
+
+
+def test_time_grid_check_accepts_a_column_of_times():
+    assert time_grid_check(lambda n: np.linspace(0.0, 1.0, n + 1)[:, None], 0.0, 1.0, (4, 8)).status == PASS
+
+
 MMS = ManufacturedODE(lambda t: np.array([np.exp(np.sin(t))]), lambda t, y: np.array([y[0] * np.cos(t)]))
 
 
@@ -74,6 +86,11 @@ def test_constant_near_misses(tmp_path):
     assert check_value(3.14)[0] == "pi" and check_value(3.1416) is None
     assert check_value(39.47692640889762)[0].startswith("G M_sun") and check_value(4 * np.pi**2) is None
     assert check_value(9.81) is None and check_value(6.674e-11) is None
+    # epsilon_0 changed between CODATA 2018 and 2022; both editions are accepted (#189)
+    assert check_value(8.8541878128e-12) is None and check_value(8.8541878188e-12) is None
+    # full-precision hbar and sigma are accepted next to the rounded values (#189)
+    assert check_value(1.0545718176461565e-34) is None
+    assert check_value(5.6703744191844314e-08) is None
     src = tmp_path / "game.py"
     src.write_text("g = 9\nn = 10\nU = 110\nG = 39.47692640889762\nx = 3.14 * 2\n")
     names = [n.constant for n in scan(src)]

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .checks import FAIL, PASS, Result
+from .checks import FAIL, PASS, Result, no_evidence
 
 
 def _interior(shape, interior):
@@ -53,12 +53,20 @@ def check_nullspace(operator, shape, *, field=None, interior=None, rtol: float =
 
     out = apply(f)
     sl = _interior(shape, interior)
+    bad = no_evidence("null space", out[sl])  # a NaN operator gave PASS "largest nan" (issue #118)
+    if bad:
+        return bad
     if scale is None:
+        # only finite entries set the size: a NaN here (sqrt of a negative test value) disabled the comparison
         rng = np.random.default_rng(0)
-        scale = float(np.max(np.abs(apply(rng.standard_normal(shape))[sl]))) or 1.0
+        size = np.abs(apply(rng.standard_normal(shape))[sl])
+        size = size[np.isfinite(size)]
+        scale = (float(size.max()) if size.size else 0.0) or 1.0
+    elif not (np.isfinite(scale) and scale > 0):
+        raise ValueError(f"scale must be positive and finite, not {scale}")
     worst = float(np.max(np.abs(out[sl]))) if out[sl].size else 0.0
     what = "a constant field" if field is None else "the given null-space field"
-    if worst > rtol * scale:
+    if not worst <= rtol * scale:
         idx = np.unravel_index(int(np.argmax(np.abs(_mask(out, sl)))), shape)
         return Result(FAIL, f"the operator applied to {what} is not zero inside the domain: largest value {worst:.3g}"
                             f" at index {tuple(int(i) for i in idx)} ({worst / scale:.2g} of the operator's size);"
@@ -162,6 +170,9 @@ def check_force_gradient(potential, force, r, *, rel_step: float = 1e-6, rtol: f
     dudr = (vf(r + h) - vf(r - h)) / (2 * h)
     ref = -dudr
     got = ff(r)
+    missing = no_evidence("F = -dU/dr", got, ref)  # a NaN force compared False and passed (issue #118)
+    if missing:
+        return missing
     bad = np.abs(got - ref) > atol + rtol * np.abs(ref)
     if np.any(bad):
         i = int(np.argmax(np.abs(got - ref) / np.maximum(np.abs(ref), 1e-300)))
@@ -180,11 +191,16 @@ def check_path(vertices, *, segment_lengths=None, closed: bool = False, rtol: fl
     v = np.asarray(vertices, dtype=float)
     if v.ndim != 2 or len(v) < 2:
         raise ValueError("vertices must have shape (n, dim) with n >= 2")
+    bad = no_evidence("path", v)  # a NaN vertex passed both the length and the closure test (issue #118)
+    if bad:
+        return bad
     lengths = np.linalg.norm(np.diff(v, axis=0), axis=1)
     size = float(np.max(np.abs(v - v[0]))) or 1.0
     if segment_lengths is not None:
         want = np.broadcast_to(np.asarray(segment_lengths, dtype=float), lengths.shape)
-        wrong = np.nonzero(np.abs(lengths - want) > rtol * np.maximum(want, size))[0]
+        if not np.all(np.isfinite(want)) or np.any(want < 0):  # NaN lengths passed (Codex review 2026-11-30)
+            return Result(FAIL, f"segment_lengths must be finite and not negative; got {np.asarray(segment_lengths).tolist()}")
+        wrong = np.nonzero(~(np.abs(lengths - want) <= rtol * np.maximum(want, size)))[0]
         if wrong.size:
             k = int(wrong[0])
             return Result(FAIL, f"segment {k} from {v[k].tolist()} to {v[k + 1].tolist()} has length {lengths[k]:.6g},"
@@ -197,6 +213,56 @@ def check_path(vertices, *, segment_lengths=None, closed: bool = False, rtol: fl
     what = "and closes" if closed else "and is not required to close"
     return Result(PASS, f"the {lengths.size} segments have the expected lengths {what}" if segment_lengths is not None
                   else f"the path of {lengths.size} segments closes" if closed else f"the path has {lengths.size} segments; no property was requested")
+
+
+def check_boundary_normals(points, normals, inside, *, eps: float | None = None, rtol: float = 1e-8,
+                           allow_zero: bool = False) -> Result:
+    """Normals returned for boundary points have unit length and point out of the domain.
+
+    `points` and `normals` have shape (n, dim); `inside(x)` returns a boolean array for points x of shape (m, dim).
+    A point x + eps*n must be outside and x - eps*n inside. `eps` defaults to 1e-6 of the size of the point cloud.
+    Neumann and flux boundary conditions in PINN and mesh codes use these normals directly, so an inward or
+    unnormalised normal flips or scales the boundary flux without any error. Used on 13 deepxde geometries
+    (2026-12, all clean, including holes from set differences). `allow_zero=True` accepts zero normals, which some
+    libraries return at points they do not treat as boundary.
+    """
+    x = np.asarray(points, dtype=float)
+    n = np.asarray(normals, dtype=float)
+    if x.ndim != 2 or x.shape != n.shape or len(x) == 0:
+        raise ValueError(f"points and normals must both have shape (n, dim) with n >= 1; got {x.shape} and {n.shape}")
+    bad = no_evidence("boundary normals", n) or no_evidence("boundary points", x)
+    if bad:
+        return bad
+    size = float(np.max(np.ptp(x, axis=0))) or 1.0
+    eps = 1e-6 * size if eps is None else float(eps)
+    if not (np.isfinite(eps) and eps > 0):
+        raise ValueError(f"eps must be positive and finite, not {eps}")
+    length = np.linalg.norm(n, axis=1)
+    zero = length < 1e-12
+    unit = np.abs(length - 1) <= rtol
+    out = np.asarray(inside(x + eps * n), dtype=bool).ravel()
+    inn = np.asarray(inside(x - eps * n), dtype=bool).ravel()
+    if out.shape != (len(x),) or inn.shape != (len(x),):
+        raise ValueError("inside(x) must return one boolean per point")
+    wrong_dir = (out | ~inn) & ~zero
+    not_unit = ~unit & ~(zero & allow_zero)
+    fails = []
+    if not_unit.any():
+        k = int(np.flatnonzero(not_unit)[0])
+        fails.append(f"{int(not_unit.sum())} of {len(x)} normals are not unit length (e.g. length {length[k]:.6g} at"
+                     f" {x[k].tolist()}){'; zero normals among them: ' + str(int((zero & not_unit).sum())) if (zero & not_unit).any() else ''}")
+    if wrong_dir.any():
+        k = int(np.flatnonzero(wrong_dir)[0])
+        inward = int((~inn & out & ~zero).sum())
+        same = int(((out == inn) & ~zero).sum())
+        fails.append(f"{int(wrong_dir.sum())} of {len(x)} normals do not point out of the domain ({inward} point inward;"
+                     f" e.g. n = {n[k].tolist()} at {x[k].tolist()}, tested with eps = {eps:.3g})"
+                     + (f"; at {same} points inside() gives the same answer on both sides, so those points may not lie"
+                        " on the boundary, or eps is too large for the geometry" if same else ""))
+    if fails:
+        return Result(FAIL, "; ".join(fails) + ". A flux boundary condition built on these normals has the wrong sign or size there")
+    note = f" ({int(zero.sum())} zero normals accepted)" if zero.any() else ""
+    return Result(PASS, f"all {len(x)} normals have unit length and point out of the domain (tested at distance {eps:.3g}){note}")
 
 
 def stretched_grid(n: int, a: float = 0.0, b: float = 1.0, *, ratio: float = 1.1):

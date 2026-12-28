@@ -6,3 +6,4 @@
 | extra_time_step | no | no | no | no | FLAGGED |
 | unstable_dt | FLAGGED | no | FLAGGED | FLAGGED | FLAGGED |
 | source_time_shift | no | no | no | no | FLAGGED |
+| insulated_boundary | FLAGGED | FLAGGED | FLAGGED | FLAGGED | FLAGGED |

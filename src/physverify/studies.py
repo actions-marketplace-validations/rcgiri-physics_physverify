@@ -6,9 +6,10 @@ from collections.abc import Callable
 
 import numpy as np
 
-from .checks import FAIL, PASS, Check, OrderResult, Result, within_budget
+from .checks import FAIL, INCONCLUSIVE, PASS, Check, OrderResult, Result, within_budget
 from .mms import (
     ManufacturedODE,
+    call_solver,
     max_abs_error,
     mms_order_study,
     mms_trajectory_study,
@@ -29,7 +30,7 @@ def reference_study(integrate, rhs_ref, y0, t_end, ns, expected_order, ref_facto
     hs, errs = [], []
     for n in within_budget(ns):
         hs.append(t_end / n)
-        errs.append(max_abs_error(integrate(zero_source, y0, t_end, n), y_ref))
+        errs.append(max_abs_error(call_solver(integrate, zero_source, y0, t_end, n, like=y_ref), y_ref))
     return check_order(hs, errs, expected_order, **kw)
 
 
@@ -52,7 +53,7 @@ def invariant_study(integrate, quantity, y0, t_end, ns, expected_order, *, qscal
     hs, errs = [], []
     for n in within_budget(ns):
         with np.errstate(all="ignore"):
-            y_end = np.asarray(integrate(zero_source, y0, t_end, n), dtype=float)
+            y_end = np.asarray(call_solver(integrate, zero_source, y0, t_end, n), dtype=float)
             drift = abs(float(quantity(y_end)) - q0) / scale
         hs.append(t_end / n)
         errs.append(drift)
@@ -88,7 +89,7 @@ def patch_study(integrate, rhs_ref, y0, slope, t_end, ns, *, floor=1e-11) -> Ord
     exact = mms.value(t_end)
     hs, errs = [], []
     for n in within_budget(ns):
-        y_end = integrate(mms.forcing, mms.value(0.0), t_end, n)
+        y_end = call_solver(integrate, mms.forcing, mms.value(0.0), t_end, n, like=exact)
         hs.append(t_end / n)
         errs.append(max_abs_error(y_end, exact))
     return check_exact(hs, errs, floor=floor, scale=float(np.max(np.abs(exact))))
@@ -103,7 +104,7 @@ def smoke_check(label, integrate, rhs_ref, y0, t_end, n, *, rtol=1e-3) -> Check:
 
     def run():
         y_ref = integrate_fixed(rhs_ref, y0, 0.0, t_end, 16 * n, rk4)
-        y = np.asarray(integrate(zero_source, y0, t_end, n), dtype=float)
+        y = np.asarray(call_solver(integrate, zero_source, y0, t_end, n, like=y_ref), dtype=float)
         return close_result(y, y_ref, rtol)
 
     return Check("smoke", label, run)
@@ -170,16 +171,48 @@ def time_grid_check(times_of_run: Callable, t_start: float, t_stop: float, ns, *
     too many whenever t lands exactly on t_end in floating point (h = 0.5, 0.25)
     and the right number otherwise (h = 0.1), so include step sizes that are
     exact in binary. An order study that compares at the time nearest t_stop
-    cannot see this; this check can.
+    cannot see this; this check can. The times must also start at t_start and advance by h at every step: a
+    clock that never moves passed when only the count and the last time were compared (issue #118).
     """
-    bad = []
+    ns = list(ns)
+    if not ns:
+        return Result(INCONCLUSIVE, "no step counts given, so nothing was tested")
+    bad, unresolved = [], []
+    scale = max(1.0, abs(t_start), abs(t_stop))
     for n in ns:
         t = np.asarray(times_of_run(n), dtype=float)
+        if t.ndim == 2 and t.shape[1] == 1:
+            t = t[:, 0]  # a column of times is still one time per step
         h = abs(t_stop - t_start) / n
-        if len(t) != n + 1 or abs(t[-1] - t_stop) > tol * max(1.0, abs(t_stop)):
-            bad.append(f"h={h:g}: {len(t) - 1} steps ending at t={t[-1]:.6g} (expected {n} ending at {t_stop:g})")
+        # Tolerances are bounded by the step: one relative to the clock reading (tol * |t|) grew past h at a large
+        # time origin (t = 1e9, h = 0.125), and a clock that never moved passed. Round-off is a few units in the
+        # last place of the clock reading per step.
+        ulp = float(np.spacing(max(abs(t_start), abs(t_stop))))  # round-off of the readings (2**-50 is exact near 0)
+        end_tol = max(min(tol * scale, 1e-3 * h), (n + 1) * ulp)
+        step_tol = 1e-6 * h + 4 * ulp
+        if not max(end_tol, step_tol) < 0.25 * h:
+            unresolved.append(f"h={h:g}")
+            continue
+        if t.size == 0:
+            bad.append(f"h={h:g}: no times returned (expected {n + 1})")
+        elif t.ndim != 1 or not np.all(np.isfinite(t)):
+            bad.append(f"h={h:g}: expected a one-dimensional time grid with no non-finite values")
+        elif len(t) != n + 1 or not abs(t[-1] - t_stop) <= end_tol:
+            bad.append(f"h={h:g}: {len(t) - 1} steps ending at t={t[-1]:.15g} (expected {n} ending at {t_stop:.15g})")
+        elif not abs(t[0] - t_start) <= end_tol:
+            bad.append(f"h={h:g}: starts at t={t[0]:.15g} (expected {t_start:.15g})")
+        else:
+            step = np.diff(t) * (1.0 if t_stop >= t_start else -1.0)
+            worst = float(np.max(np.abs(step - h)))
+            if worst > step_tol:
+                k = int(np.argmax(np.abs(step - h)))
+                bad.append(f"h={h:g}: step {k} goes from t={t[k]:.6g} to t={t[k + 1]:.6g} (expected a step of {h:g})")
     if bad:
         return Result(FAIL, "; ".join(bad))
+    if unresolved:
+        what = ("; the other step sizes passed" if len(unresolved) < len(ns) else "")
+        return Result(INCONCLUSIVE, f"at times near {max(abs(t_start), abs(t_stop)):g} the clock cannot resolve the step {', '.join(unresolved)}"
+                                    f" in double precision, so the time grid was not tested there{what}")
     return Result(PASS, f"ends at t={t_stop:g} with the expected number of steps for every h tested")
 
 
@@ -198,7 +231,8 @@ def backward_mms_study(integrate_back: Callable, mms: ManufacturedODE, t_end: fl
     hs, errs = [], []
     for n in within_budget(ns):
         hs.append(t_end / n)
-        errs.append(max_abs_error(integrate_back(mms.forcing, y_end, t_end, n), y_0))
+        # a fresh copy of y_end each time, and the result must have the shape of y(0) (as in mms_order_study)
+        errs.append(max_abs_error(call_solver(integrate_back, mms.forcing, y_end, t_end, n, like=y_0), y_0))
     return check_order(hs, errs, expected_order, **kw)
 
 
@@ -383,11 +417,11 @@ def decay_rate(t, y, *, t_skip: float | None = None, windows: int = 8, steady_to
     ly = np.log(y)
     if t_skip is None:
         edges = np.linspace(t[0], t[-1], windows + 1)
-        rates = []
+        window_rates = []
         for a, b in zip(edges[:-1], edges[1:]):
             m = (t >= a) & (t <= b)
-            rates.append(-np.polyfit(t[m], ly[m], 1)[0] if m.sum() >= 2 else np.nan)
-        rates = np.array(rates)
+            window_rates.append(-np.polyfit(t[m], ly[m], 1)[0] if m.sum() >= 2 else np.nan)
+        rates = np.array(window_rates)
         last = rates[-1]
         steady = np.abs(rates - last) <= steady_tol * abs(last)
         start = None

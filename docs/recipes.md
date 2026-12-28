@@ -13,6 +13,20 @@ If your solver can run `n` fixed steps and accept an extra term on the right-han
 physverify init verify_solver.py --solver mysolver --function integrate --dim 2 --order 4
 ```
 
+## A stepper that accepts only an autonomous right-hand side
+
+Carry time as another state component when an explicit Runge–Kutta stepper
+accepts only `f(y)`. For `y' = y cos(t)`, advance `(y, t)` with derivative
+`(y cos(t), 1)`, then check the first component against `exp(sin(t))`.
+[The runnable example](examples/autonomous_time.py) and its
+[output](examples/output/autonomous_time.txt) show a correct RK4 stepper and a
+mistimed fourth stage.
+
+This equivalence requires consistent stage nodes (the row sums of the
+Runge–Kutta matrix) and the same update rule for both components. A method
+with inconsistent nodes, or a split solver that treats components
+differently, such as an IMEX method, can require a different check.
+
 ## A code with no source-term hook
 
 Wrap it. If the code takes a right-hand-side function, add the source inside a new one:
@@ -99,6 +113,50 @@ Output:
 
 If the code has no source-term hook, see [A code with no source-term hook](#a-code-with-no-source-term-hook). Check the heat budget too (insulated walls must not leak): [Conserved quantities and budgets](checks/conservation.md).
 
+## Thermodynamic consistency of an equation of state
+
+Pressure, entropy and enthalpy can each look plausible while disagreeing with the derivatives they must satisfy. This example uses the molar ideal-gas law and constant heat capacity for a monatomic gas. The Helmholtz differential dA = -S dT - p dV and the Maxwell relation (∂S/∂V)_T = (∂p/∂T)_V are in Callen, *Thermodynamics and an Introduction to Thermostatistics*, chapter 7; the heat capacity C_V = 3R/2 is in [OpenStax on ideal-gas heat capacity](https://openstax.org/books/university-physics-volume-2/pages/2-3-heat-capacity-and-equipartition-of-energy). Integrating that model gives the Helmholtz expression below, up to the chosen reference constants.
+
+Keep functions independent in your own test: use your model's free energy as the finite-difference reference for pressure and entropy, not a free energy reconstructed from the implementations being checked. Volume is in litres per mole, pressure in kPa, and molar energy in J/mol (`1 kPa L = 1 J`).
+
+Check away from the reference state. At T = T0 the term ln(T/T0) is zero and at V = V0 the term ln(V/V0) is zero, so errors in them are invisible there: the last four lines show a pressure that ignores temperature and an entropy with the wrong sign on its volume term, each passing at the reference state and failing away from it.
+
+```python
+--8<-- "docs/examples/thermo_consistency.py"
+```
+
+Output:
+
+```text
+--8<-- "docs/examples/output/thermo_consistency.txt"
+```
+
+For a real-fluid model, start well inside a single phase and away from coexistence curves and the critical point. Ensure that both sides of each finite-difference stencil stay on the same smooth branch. Repeat at several temperatures, volumes and pressures appropriate to the model. Near a non-smooth point, step-size sensitivity can mean the check is inconclusive, not that the analytic derivative is wrong.
+
+## Check a blackbody spectrum with units
+
+Integrate the frequency form of Planck's law over frequency, then multiply by
+π sr to get the emitted flux per surface area. Check it against the
+Stefan–Boltzmann value σT⁴ rather than another numerical integration. This
+example uses [NIST's Planck-law conventions](https://nvlpubs.nist.gov/nistpubs/Legacy/TN/nbstechnicalnote910-8.pdf#page=33)
+and the SI constants in `physverify.constants`. Install the optional units
+dependency with `pip install "physverify[units]"`.
+
+```python
+--8<-- "docs/examples/planck_flux.py"
+```
+
+Output:
+
+```text
+--8<-- "docs/examples/output/planck_flux.txt"
+```
+
+Substituting λ = c/ν in the wavelength spectrum does not make it a density per
+hertz. Either integrate that spectrum over increasing wavelength or multiply
+it by |dλ/dν| = c/ν² before integrating over frequency. Keeping the units
+lets `compare_quantities` catch this mistake before comparing the numbers.
+
 ## An inference code (fits, posteriors, error bars)
 
 An interval with a stated level should contain the truth that often. Simulate data from a known truth many times, ask the code for its interval each time, and count. Draw the truth from the prior the analysis assumes; for a frequentist interval a fixed truth works too. The second fit below assumes unit noise when the noise is 0.3, so its intervals are far too wide; the coverage is 100% instead of 68%.
@@ -130,6 +188,32 @@ Output:
 ```
 
 For 2D Ising samplers there are ready-made checks against Onsager's and Kaufman's exact results: [Ising checks](ising.md).
+
+## A hand-written gradient or adjoint
+
+Check a scalar derivative, or check a multi-dimensional analytic gradient or adjoint sensitivity along one or a few directions, against central finite differences with [`check_derivative`](reference/index.md#physverify.identities.check_derivative):
+
+```python
+--8<-- "docs/examples/check_derivative.py"
+```
+
+Output:
+
+```text
+--8<-- "docs/examples/output/check_derivative.txt"
+```
+
+`check_derivative` expects **scalar** points (passing a NumPy vector point raises `TypeError`). For vector-valued inputs, test the directional derivative along one or a few unit or random directions $d$ — checking $s \mapsto E(x_0 + s\,d)$ against $s \mapsto \nabla E(x_0 + s\,d) \cdot d$ at scalar offsets $s$:
+
+```python
+check_derivative(
+    lambda s: energy(x0 + s * d),
+    lambda s: float(np.dot(grad_energy(x0 + s * d), d)),
+    [0.0, 0.25, -0.5],
+)
+```
+
+Pick test points inside smooth regions of the domain, well away from pair cutoffs, switching functions, or piecewise kinks where the derivative jumps and finite differences straddle the corner. Leave the default `h=None` unless the function varies on a much smaller or larger scale than 1, in which case choose `h` small enough that truncation error stays below `rtol` without drowning in round-off (roughly $\varepsilon^{1/3}$ of the characteristic length scale for central differences). If changing `h` shifts the disagreement noticeably, either `h` is too large for the local curvature or the finite difference is crossing a kink or discontinuity; if the discrepancy stays constant across smaller step sizes, first check whether floating-point round-off limits the finite difference (as a heuristic, `check_derivative` reports `INCONCLUSIVE` when round-off appears to swamp the step, for example on `f(x) = 1e20 + x` at `x = 1` with the default step) before concluding the analytic gradient has a bug.
 
 ## A slow code
 
